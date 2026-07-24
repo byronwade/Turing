@@ -4269,6 +4269,18 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
     return () => cancelAnimationFrame(frame);
   }, [liveTarget.internal, liveTarget.mode, reader, live, snap, reportLoad]);
 
+  // Fall back gracefully if a live page never fires onLoad/onError — a hung
+  // network or a site that silently refuses framing would otherwise spin the
+  // loader forever. Surface the retryable "did not render" panel instead.
+  useEffect(() => {
+    if (!live || reader || lo || frameErr) return;
+    const timer = setTimeout(() => {
+      setFrameErr({ code: "frame-timeout", message: "The page did not load in the embedded surface in time." });
+      reportLoad("fail", { status: "error", lifecycle: "attached", errorCode: "frame-timeout" });
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [live, reader, lo, frameErr, frameRetry, reportLoad]);
+
   if (liveTarget.mode === "blocked") return (
     <div className="scroll" style={{ overflow: "hidden" }}>
       <div className={"wp" + (boost ? " boost" : "")} style={{ height: "100%", display: "flex", flexDirection: "column", "--bc": boost || brand.c, boxShadow: boost ? "inset 0 3px 0 " + boost : undefined }}>
