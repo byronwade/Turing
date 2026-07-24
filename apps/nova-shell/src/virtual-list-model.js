@@ -44,6 +44,8 @@ export function renderedWindowBudget({
   const row = clampNumber(rowHeight, 1, 10000, 1);
   const viewport = clampNumber(viewportHeight, 0, 100000, 0);
   const scan = Math.max(0, Math.floor(Number(overscan) || 0));
-  const partialRowAllowance = viewport > 0 ? 1 : 0;
-  return Math.ceil(viewport / row) + partialRowAllowance + scan * 2;
+  // calculateVirtualWindow still renders the row straddling scrollTop even when
+  // the viewport measures zero (first paint, a collapsed pane), so the budget
+  // has to allow for it or it under-reports what the list actually renders.
+  return Math.ceil(viewport / row) + 1 + scan * 2;
 }

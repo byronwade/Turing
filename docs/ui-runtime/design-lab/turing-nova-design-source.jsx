@@ -1935,6 +1935,15 @@ const COOKIES = [
 
 const HISTORY = DEFAULT_HISTORY_ENTRIES;
 
+const POPOVER_CONTROL_SELECTOR = 'button, input, select, textarea, a[href], [role="button"], [role="switch"], [tabindex]:not([tabindex="-1"])';
+
+// True when a popover contains interactive controls that are not menu rows —
+// i.e. it is a panel, not a menu.
+function popoverHasNonMenuControls(popover) {
+  return [...popover.querySelectorAll(POPOVER_CONTROL_SELECTOR)]
+    .some((el) => !el.classList.contains("mitem") && !el.closest(".mitem"));
+}
+
 /* ---------- tiny virtual-list hook ---------- */
 function useVirtual(ref, rowH, count, over = 6) {
   const [top, setTop] = useState(0);
@@ -1944,7 +1953,18 @@ function useVirtual(ref, rowH, count, over = 6) {
     setH(el.clientHeight);
     const on = () => setTop(el.scrollTop);
     el.addEventListener("scroll", on, { passive: true });
-    return () => el.removeEventListener("scroll", on);
+    // Height was measured once on mount, so growing the window (or leaving zen,
+    // or opening a pane) left the list rendering its old, shorter window — the
+    // bottom of a long list stayed blank until it was scrolled.
+    let observer = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => setH(el.clientHeight));
+      observer.observe(el);
+    }
+    return () => {
+      el.removeEventListener("scroll", on);
+      if (observer) observer.disconnect();
+    };
   }, [ref]);
   return calculateVirtualWindow({
     scrollTop: top,
@@ -2666,6 +2686,19 @@ export default function Nova() {
       if (!m) return;
       const items = [...m.querySelectorAll(".mitem")];
       if (!items.length) return;
+      // Only a popover made ENTIRELY of menu items is a menu. Site controls,
+      // security details and agent approvals mix menu rows with steppers,
+      // permission segments and Approve/Deny buttons — marking those role="menu"
+      // made assistive tech skip every control that wasn't a .mitem, which in
+      // those panels is the whole point, and threw focus past them to a footer
+      // link.
+      if (popoverHasNonMenuControls(m)) {
+        // Keep arrow-key navigation over the rows (below), but do not claim to
+        // be a menu: assistive tech would then skip the panel's other controls,
+        // and moving focus straight to the first row jumps past them.
+        m.setAttribute("role", "dialog");
+        return;
+      }
       m.setAttribute("role", "menu");
       items.forEach((it) => it.setAttribute("role", "menuitem"));
       if (!m.hasAttribute("data-nofocus")) items[0].focus();
@@ -2675,6 +2708,9 @@ export default function Nova() {
       if (!m) return;
       const items = [...m.querySelectorAll(".mitem")];
       if (!items.length) return;
+      // Arrow navigation applies to menus and mixed panels alike; only the ARIA
+      // role differs between them.
+      if (m.getAttribute("role") === "dialog" && !items.includes(document.activeElement)) return;
       const i = items.indexOf(document.activeElement);
       if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); items[(i + 1) % items.length].focus(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); items[(i - 1 + items.length) % items.length].focus(); }
@@ -2775,20 +2811,27 @@ export default function Nova() {
       ], active: 72, groups: { wg1: { name: "Weekend", color: "#f472b6", collapsed: false } },
     },
   });
-  const switchSpace = useCallback((id) => {
+  const switchSpace = useCallback((id, nameHint) => {
     if (id === spaceId) return;
     spaceStore.current[spaceId] = { tabs: tabsRef.current, active: activeRef.current, groups, split: splitIdRef.current, ratio: splitRatioRef.current };
     const s = spaceStore.current[id] || { tabs: [{ id: Date.now(), title: "Nova — New Tab", url: "nova://newtab", secure: true, heat: 0 }], active: null, groups: {} };
     setTabs(s.tabs); setActive(s.active || s.tabs[0].id); setGroups(s.groups || {});
+    // Tabs that only ever lived in another space were never seeded, so their
+    // history was empty and Back stayed disabled for good once you switched to
+    // them. Seed the missing ones; anything we already know about wins.
+    setTabHistories((h) => ({ ...tabHistoriesFor(s.tabs), ...h }));
     setSpaceId(id); setView("newtab"); setSplitId(s.split ?? null); setSplitRatio(s.ratio ?? DEFAULT_SPLIT_RATIO); setPop(null); sweep();
-    note("Space · " + (spaces.find((x) => x.id === id)?.name || id));
+    note("Space · " + (nameHint || spaces.find((x) => x.id === id)?.name || id));
   }, [spaceId, groups, spaces, note, sweep]);
   const addSpace = useCallback(() => {
     const tints = ["#7ee2a8", "#ffb86b", "#c792ea", "#22d3ee"];
     const id = "s" + Date.now();
-    setSpaces((sp) => [...sp, { id, name: "Space " + (sp.length + 1), tint: tints[sp.length % tints.length] }]);
-    switchSpace(id); setPop(null);
-  }, [switchSpace]);
+    const name = "Space " + (spaces.length + 1);
+    setSpaces((sp) => [...sp, { id, name, tint: tints[sp.length % tints.length] }]);
+    // Pass the name through: switchSpace's `spaces` closure predates this
+    // addition, so looking it up there showed the raw generated id instead.
+    switchSpace(id, name); setPop(null);
+  }, [spaces, switchSpace]);
   const spaceRef = useRef(null); spaceRef.current = { spaces, switchSpace };
   const tint = spaces.find((s) => s.id === spaceId)?.tint || "#2e8dff";
   const space = spaces.find((s) => s.id === spaceId) || spaces[0];
@@ -3729,9 +3772,9 @@ export default function Nova() {
           <div className="acts" style={{ marginLeft: 0 }}>
           {flags.devmode && <PerfPill onClick={() => { setDock(true); setDockTab("elements"); }} />}
           {flags.devmode && (
-            <button className={"ib" + (dock ? " on" : "")} onClick={() => setDock((v) => !v)} title="Inspector · ⌥⌘I"><Terminal size={16} /></button>
+            <button className={"ib" + (dock ? " on" : "")} onClick={() => setDock((v) => !v)} aria-expanded={Boolean(dock)} title="Inspector · ⌥⌘I"><Terminal size={16} /></button>
           )}
-          <button className={"ib" + (ai ? " on" : "")} onClick={() => setAi((v) => !v)} title="Ask Nova · ⌘E"><Sparkles size={16} /></button>
+          <button className={"ib" + (ai ? " on" : "")} onClick={() => setAi((v) => !v)} aria-expanded={Boolean(ai)} title="Ask Nova · ⌘E"><Sparkles size={16} /></button>
           <button className={"ib" + (pop === "approve" ? " on" : "")} style={{ position: "relative" }}
             onClick={() => setPop(pop === "approve" ? null : "approve")}
             title={approvals.length ? approvals.length + (approvals.length === 1 ? " action" : " actions") + " waiting on you" : "Nothing waiting on you"}>
@@ -3746,13 +3789,14 @@ export default function Nova() {
             return (
               <button className={"ib" + (pop === "shield" ? " on" : "")} style={{ position: "relative" }}
                 onClick={() => setPop(pop === "shield" ? null : "shield")}
+                aria-expanded={pop === "shield"} aria-haspopup="dialog"
                 title={"Nova Shield — " + (n ? n + " blocked on this page" : "off for this site")}>
                 <ShieldCheck size={16} />
                 {n > 0 && <span className="shbadge">{n > 99 ? "99+" : n}</span>}
               </button>
             );
           })()}
-          <button className="avatar avmenu" onClick={() => setPop(pop === "profile" ? null : "profile")} title={profile + " · spaces, settings & more"}>
+          <button className="avatar avmenu" onClick={() => setPop(pop === "profile" ? null : "profile")} aria-expanded={pop === "profile"} aria-haspopup="menu" title={profile + " · spaces, settings & more"}>
             {profile[0]}<span className="av-sp" style={{ background: tint }} />
           </button>
           </div>
@@ -5560,8 +5604,8 @@ function ExtensionsPage({ embedded, note }) {
             <div className="ex-f">
               <span className="perm"><Eye size={13} /> {e.permissions}</span>
               <div style={{ display: "flex", gap: 4 }}>
-                <button className="ib" style={{ width: 28, height: 28 }} onClick={() => note && note("Settings opened for " + e.name)}><Settings size={14} /></button>
-                {!e.builtIn && <button className="ib" style={{ width: 28, height: 28 }} onClick={() => remove(e)}><Trash2 size={14} /></button>}
+                <button className="ib" style={{ width: 28, height: 28 }} title={"Settings for " + e.name} aria-label={"Settings for " + e.name} onClick={() => note && note("Settings opened for " + e.name)}><Settings size={14} /></button>
+                {!e.builtIn && <button className="ib" style={{ width: 28, height: 28 }} title={"Remove " + e.name} aria-label={"Remove " + e.name} onClick={() => remove(e)}><Trash2 size={14} /></button>}
               </div>
             </div>
           </div>

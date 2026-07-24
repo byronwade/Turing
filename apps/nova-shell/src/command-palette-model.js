@@ -607,7 +607,18 @@ export function buildCommandPaletteList({
         "zentimer:" + answer.n,
       ]);
     }
-    head.push(["nav", `Go to "${trimmed}"`, "Open address or search the web", "Globe", "go:" + trimmed]);
+    const navItem = ["nav", `Go to "${trimmed}"`, "Open address or search the web", "Globe", "go:" + trimmed];
+    // "Go to …" used to be unconditionally first, so typing a feature name and
+    // pressing Enter searched the web instead of running the command the user
+    // was clearly naming. Anything that looks like an address still navigates
+    // first; otherwise a command whose title starts with the query wins.
+    const looksLikeAddress = /[./:]/.test(trimmed);
+    const titleMatches = base.filter(([, title]) => String(title).toLowerCase().startsWith(ql));
+    if (!looksLikeAddress && titleMatches.length) {
+      const rest = base.filter((row) => !titleMatches.includes(row));
+      return [...head, ...titleMatches, navItem, ...layoutItems, ...saveItem, ...tabItems, ...closedItems, ...rest];
+    }
+    head.push(navItem);
     return [...head, ...layoutItems, ...saveItem, ...tabItems, ...closedItems, ...base];
   }
 
