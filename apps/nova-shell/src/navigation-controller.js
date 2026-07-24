@@ -168,8 +168,8 @@ export function useNavigationController({
     const target = resolveNavigationTarget(query);
     // "Always use secure connections" (flags.https) upgrades http:// requests to
     // HTTPS, so the tab reads as secure; with it off, http:// stays not-secure.
-    const requestedHttp = /^http:\/\//i.test(String(query || ""));
-    const secure = httpsUpgrade ? true : deriveTabSecurity(query);
+    const requestedHttp = !deriveTabSecurity(query);
+    const secure = httpsUpgrade || !requestedHttp;
     const loadPatch = buildNavigationLoadPatch(target, adblockOptionsForUrl(target.url, adblock, shieldSites));
     measureShellLoadDispatch("shell.load.dispatch.navigate", () => {
       emitEngineCommand("navigation.navigate", { query: target.query, url: target.url, kind: target.kind });

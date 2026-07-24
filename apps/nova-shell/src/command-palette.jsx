@@ -240,7 +240,7 @@ export function CommandPalette({
       <div className="cmd warm" onClick={(event) => event.stopPropagation()}>
         <div className="cmd-in">
           <div className="cin-ic"><Search size={18} /></div>
-          <input ref={inputRef} autoFocus placeholder="Search, type an address, do anything…" value={q}
+          <input ref={inputRef} placeholder="Search, type an address, do anything…" value={q}
             onChange={(event) => { setQ(event.target.value); setSel(0); }} />
           <span className="cin-esc mono">esc</span>
         </div>

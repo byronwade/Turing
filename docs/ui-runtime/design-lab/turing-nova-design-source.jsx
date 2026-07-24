@@ -4212,17 +4212,6 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
     setLo(false);
     setFrameErr(null);
   }, [live, frameRetry, tab.id, tab.url]);
-  useEffect(() => {
-    if (!live || reader || lo) return;
-    const timer = setTimeout(() => {
-      setFrameErr((current) => current || {
-        code: "frame-timeout",
-        message: "The page did not present inside the embedded browser surface in time.",
-      });
-      reportLoad("fail", { status: "error", lifecycle: "attached", errorCode: "frame-timeout" });
-    }, 9000);
-    return () => clearTimeout(timer);
-  }, [live, lo, reader, reportLoad]);
   const [shot, setShot] = useState({ st: "load", n: 0 });
   useEffect(() => {
     loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;

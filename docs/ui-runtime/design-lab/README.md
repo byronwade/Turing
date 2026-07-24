@@ -16,9 +16,9 @@ The [Nova Surface-to-Contract Map](surface-contract-map.md) is the implementatio
 
 The captured source content is preserved from the supplied attachment with repository LF line-ending normalization. The manifest records the committed bytes exactly. SHA-256:
 
-`8917C45811DCD97C5F523CC3B23C392FB35CECF75B494E2DCE18B502FAE98E12`
+`43CD5E4F3B5EC90678A3E2D8BD214C132875DA13EBCB08035F453D3D69CD0EA0`
 
-It contains 8,321 lines and 511,984 bytes. It is retained as the source artifact for the intended Turing-owned JSX build path, not as an external React release dependency.
+It contains 8,310 lines and 511,525 bytes. It is retained as the source artifact for the intended Turing-owned JSX build path, not as an external React release dependency.
 
 ## Authority boundaries
 

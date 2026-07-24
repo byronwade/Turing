@@ -1,9 +1,13 @@
 import { createSettingsFlags } from "./settings-model.js";
-import { normalizeShieldLevel } from "./site-controls-model.js";
+import { MAX_SITE_ZOOM, MIN_SITE_ZOOM, normalizeShieldLevel } from "./site-controls-model.js";
 import { NEW_TAB_URL, tabHistoriesFor } from "./tab-model.js";
 
 export const PROFILE_SESSION_SCHEMA_VERSION = 1;
 export const PROFILE_SESSION_STORAGE_KEY = "turing.nova.profileSession.v1";
+// Tiny, unversioned mirror of the persisted theme so the anti-FOUC boot script
+// in index.html can paint the correct theme without parsing the full session
+// blob or coupling to its schema. Kept in sync by saveProfileSessionSnapshot.
+export const BOOT_THEME_STORAGE_KEY = "turing.nova.bootTheme";
 
 const MAX_TABS = 1000;
 const MAX_HISTORY_PER_TAB = 64;
@@ -111,7 +115,8 @@ function sanitizeObjectMap(value) {
 
 // Domain -> number maps (e.g. per-site zoom). sanitizeObjectMap drops these
 // because it only keeps object values, so numeric maps need their own guard.
-function sanitizeNumberMap(value, min = 0.5, max = 2) {
+// Defaults to the shared site-zoom bounds so persisted zoom stays in one domain.
+function sanitizeNumberMap(value, min = MIN_SITE_ZOOM, max = MAX_SITE_ZOOM) {
   const next = {};
   for (const [key, item] of objectEntries(value).slice(0, MAX_MAP_ENTRIES)) {
     const safeKey = text(key, 255);
@@ -208,6 +213,11 @@ export function saveProfileSessionSnapshot(storage, state = {}, options = {}) {
   try {
     const snapshot = createProfileSessionSnapshot(state, options.now || Date.now());
     storage.setItem(options.key || PROFILE_SESSION_STORAGE_KEY, serializeProfileSession(snapshot));
+    try {
+      storage.setItem(BOOT_THEME_STORAGE_KEY, snapshot.theme === "dark" ? "dark" : "light");
+    } catch {
+      // Best-effort boot hint; a failure here must not fail the session save.
+    }
     return { ok: true, snapshot, reason: "saved" };
   } catch (error) {
     return { ok: false, reason: error?.message || "save-failed" };

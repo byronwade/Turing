@@ -30,6 +30,24 @@ export const UrlText = memo(function UrlText({ url }) {
   return <span className="ttl mono" style={URL_TEXT_STYLE}>{domain}<span style={URL_PATH_STYLE}>{path}</span></span>;
 });
 
+// Shared connection-security lock, rendered in both chrome layouts (the
+// address bar in "normal" and the active tab chip in "minimal"). With an
+// onSecurity handler it becomes a keyboard-operable button that opens the
+// site-details popover; without one it is a plain status icon.
+export const SiteLock = memo(function SiteLock({ secure = true, onSecurity }) {
+  const icon = secure
+    ? <Lock size={11} color="var(--good)" />
+    : <Unlock size={11} color="var(--tx3)" />;
+  if (!onSecurity) return icon;
+  const activate = (event) => { event.stopPropagation(); onSecurity(event); };
+  return (
+    <span className="site-lock" role="button" tabIndex={0}
+      title={secure ? "Connection is secure — view site details" : "Not secure — view site details"}
+      onClick={activate}
+      onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(event); } }}>{icon}</span>
+  );
+});
+
 export const AddressButton = memo(function AddressButton({
   isNewTab,
   url,
@@ -43,15 +61,9 @@ export const AddressButton = memo(function AddressButton({
     : secure
       ? "Connection is secure · ⌘K to edit"
       : "Not secure — this connection is not encrypted · ⌘K to edit";
-  const lockIcon = secure ? <Lock size={11} color="var(--good)" /> : <Unlock size={11} color="var(--tx3)" />;
-  const lockTitle = secure ? "Connection is secure — view site details" : "Not secure — view site details";
   return (
     <button className="site" style={centered ? CENTER_ADDRESS_STYLE : undefined} onClick={onOpen} title={title}>
-      {!isNewTab && (onSecurity
-        ? <span className="site-lock" role="button" tabIndex={0} title={lockTitle}
-            onClick={(event) => { event.stopPropagation(); onSecurity(); }}
-            onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); onSecurity(); } }}>{lockIcon}</span>
-        : lockIcon)}
+      {!isNewTab && <SiteLock secure={secure} onSecurity={onSecurity} />}
       {isNewTab ? <span style={ADDRESS_TEXT_STYLE}>Search or enter address</span> : <UrlText url={url} />}
       <span className="kbd">⌘K</span>
     </button>

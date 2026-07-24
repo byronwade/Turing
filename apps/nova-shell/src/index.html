@@ -14,15 +14,24 @@
       (function () {
         var theme = "light";
         try {
-          var raw = window.localStorage.getItem("turing.nova.profileSession.v1");
-          if (raw) {
-            var snap = JSON.parse(raw);
-            if (snap && (snap.theme === "dark" || snap.theme === "light")) {
-              theme = snap.theme;
+          // Fast path: a tiny dedicated hint written on every session save.
+          var hint = window.localStorage.getItem("turing.nova.bootTheme");
+          if (hint === "dark" || hint === "light") {
+            theme = hint;
+          } else {
+            // Fallback for sessions saved before the hint existed. Mirror
+            // loadProfileSessionSnapshot's schema gate so a future schema bump
+            // falls back to the default rather than trusting a stale blob.
+            var raw = window.localStorage.getItem("turing.nova.profileSession.v1");
+            if (raw) {
+              var snap = JSON.parse(raw);
+              if (snap && snap.schema_version === 1 && (snap.theme === "dark" || snap.theme === "light")) {
+                theme = snap.theme;
+              }
             }
           }
         } catch (error) {
-          // No or unreadable persisted session: fall back to the shell default.
+          // No or unreadable persisted state: fall back to the shell default.
         }
         document.documentElement.dataset.bootTheme = theme;
       })();
@@ -53,9 +62,6 @@
         color-scheme: dark;
       }
       html, body, #root { width: 100%; height: 100%; }
-      html {
-        background: var(--boot-bg);
-      }
       html, body {
         overflow: hidden;
         background: var(--boot-bg);

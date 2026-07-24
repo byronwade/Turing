@@ -1,6 +1,6 @@
 import React, { memo, useState } from "react";
-import { ChevronDown, Lock, Pin, Search, Unlock, Volume2, VolumeX, X } from "lucide-react";
-import { UrlText } from "./navigation-chrome.jsx";
+import { ChevronDown, Pin, Search, Volume2, VolumeX, X } from "lucide-react";
+import { SiteLock, UrlText } from "./navigation-chrome.jsx";
 
 const NEW_TAB_TITLE_STYLE = { color: "var(--tx3)" };
 const RENAME_STYLE = { minWidth: 140 };
@@ -55,6 +55,7 @@ export const TopTabChip = memo(function TopTabChip({
   onClose,
 }) {
   const domain = String(tab.url || "").split("/")[0];
+  const showAddress = active && addressInTab;
   return (
     <div className={className}
       data-id={tab.id} data-flip={"t" + tab.id}
@@ -67,7 +68,7 @@ export const TopTabChip = memo(function TopTabChip({
       onMouseLeave={onMouseLeave}
       title={title}>
       <span className="tst" aria-hidden>
-        {active && addressInTab && tab.status !== "loading" && <span className="tsearch"><Search size={10.5} /></span>}
+        {showAddress && tab.status !== "loading" && <span className="tsearch"><Search size={10.5} /></span>}
         {tab.status === "loading" ? <i className="tspin" />
         : tab.status === "error" ? <i className="terr" title="Couldn’t load — click to retry" />
         : tab.pin ? <Pin size={10} color="var(--tx3)" />
@@ -82,11 +83,9 @@ export const TopTabChip = memo(function TopTabChip({
         <span className="agdot" title={agentWaiting ? "Agent is waiting for you to approve a step" : "An agent is working on this tab"} aria-hidden />
       )}
       {modifierHeld && tabIndex < 9 && <span className="numhint">{tabIndex + 1}</span>}
-      {active && addressInTab && !isNewTab && (tab.secure === false
-        ? <Unlock size={11} color="var(--tx3)" onClick={onSecurityClick} />
-        : <Lock size={11} color="var(--good)" onClick={onSecurityClick} />)}
-      {active && addressInTab ? (isNewTab ? <span className="ttl" style={NEW_TAB_TITLE_STYLE}>Search or enter address</span> : <UrlText url={activeUrl} />) : <span className="ttl">{tab.label || tab.title}</span>}
-      {active && addressInTab && <span className="kbd">⌘K</span>}
+      {showAddress && !isNewTab && <SiteLock secure={tab.secure !== false} onSecurity={onSecurityClick} />}
+      {showAddress ? (isNewTab ? <span className="ttl" style={NEW_TAB_TITLE_STYLE}>Search or enter address</span> : <UrlText url={activeUrl} />) : <span className="ttl">{tab.label || tab.title}</span>}
+      {showAddress && <span className="kbd">⌘K</span>}
       {!tab.pin && <button className="xc" onClick={onClose} aria-label="Close tab"><X size={12} /></button>}
     </div>
   );
