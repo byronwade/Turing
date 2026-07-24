@@ -1,5 +1,208 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect, memo } from "react";
 import {
+  buildTabSearchView,
+  buildTaskManagerView,
+  applyHistoryTrailJumpState,
+  closeOtherTabsState,
+  computeVisibleTabs,
+  createOpenedTab,
+  createGroupForTabState,
+  createRuntimeTabs,
+  organizeTabsState,
+  mergeDuplicateTabsState,
+  recordTabHistory,
+  requestedTabCountFromLocation,
+  tabHistoriesFor,
+  tidyTabsState,
+  setTabGroupState,
+  toggleTabAudioState,
+  toggleSleepingTabState,
+  togglePinTabState,
+  visibleTabBudgetForWidth,
+} from "../../../apps/nova-shell/src/tab-model.js";
+import { useTabLifecycleController } from "../../../apps/nova-shell/src/tab-controller.js";
+import { useNavigationController } from "../../../apps/nova-shell/src/navigation-controller.js";
+import { detectHostPlatform, forcedWindowFrameState, isWindowMaximizedLike, windowCommandType, windowFrameState } from "../../../apps/nova-shell/src/platform-chrome.js";
+import { loadProfileSessionSnapshot, saveProfileSessionSnapshot } from "../../../apps/nova-shell/src/profile-session-model.js";
+import { WindowControls } from "../../../apps/nova-shell/src/window-controls.jsx";
+import { AddressButton, ZoomChip } from "../../../apps/nova-shell/src/navigation-chrome.jsx";
+import { FavImg, TopTabChip, TopTabFoldedGroup, TopTabGroupRun, TopTabRenameChip } from "../../../apps/nova-shell/src/tabs-chrome.jsx";
+import { CommandPalette } from "../../../apps/nova-shell/src/command-palette.jsx";
+import { instantAnswer } from "../../../apps/nova-shell/src/command-palette-model.js";
+import {
+  DEFAULT_HISTORY_ENTRIES,
+  filterHistoryEntries,
+  historyDayTag,
+  HISTORY_RANGE_OPTIONS,
+  removeHistoryEntries,
+  removeHistoryEntry,
+  toggleHistorySelection,
+} from "../../../apps/nova-shell/src/history-model.js";
+import {
+  applySidebarGroupMove,
+  applySidebarRowDrop,
+  buildSidebarSections,
+} from "../../../apps/nova-shell/src/sidebar-model.js";
+import {
+  applySavedLayoutState,
+  assignPaneState,
+  clampSplitRatio,
+  closeSplitState,
+  createSavedLayoutEntry,
+  DEFAULT_SPLIT_RATIO,
+  forgetSavedLayoutState,
+  nudgeSplitRatio,
+  sanitizeSplitId,
+  saveLayoutState,
+  swapPanesState,
+  toggleSplitState,
+} from "../../../apps/nova-shell/src/panes-model.js";
+import {
+  buildCurlCommand,
+  clearCurrentSiteData,
+  createPrivateTab,
+  PRIVATE_TAB_URL,
+} from "../../../apps/nova-shell/src/browser-actions-model.js";
+import {
+  applyBrowserLoadAction,
+  buildBrowserLoadCommand,
+  buildNavigationLoadPatch,
+  buildBrowserSessionView,
+  buildBrowserSurfaceCommand,
+  resolveBrowserLoadTarget,
+} from "../../../apps/nova-shell/src/browser-session-model.js";
+import {
+  DEFAULT_DOWNLOAD_ITEMS,
+  buildDownloadsView,
+  buildReadingView,
+  buildWorkspaceExport,
+  filterDownloads,
+  filterReadingItems,
+  saveReadingItem,
+  toggleBookmarkState,
+} from "../../../apps/nova-shell/src/library-model.js";
+import {
+  applyDownloadEvent,
+  clearInactiveDownloads,
+  downloadHostCommand,
+} from "../../../apps/nova-shell/src/download-model.js";
+import { calculateVirtualWindow, virtualSlice } from "../../../apps/nova-shell/src/virtual-list-model.js";
+import { buildDeveloperTestPanel } from "../../../apps/nova-shell/src/developer-test-model.js";
+import { SHELL_DATA_EVENT } from "../../../apps/nova-shell/src/live-data.js";
+import {
+  buildSettingsRuntimeSummary,
+  createSettingsFlags,
+  filterSettingsNavigation,
+  toggleSettingsFlag,
+} from "../../../apps/nova-shell/src/settings-model.js";
+import {
+  applyShellViewState,
+} from "../../../apps/nova-shell/src/shell-view-model.js";
+import {
+  buildFindTextView,
+  escapeFindQuery,
+  findStatusText,
+  stepFindIndex,
+} from "../../../apps/nova-shell/src/find-model.js";
+import {
+  buildLinkHintView,
+  DEFAULT_HINT_KEYS,
+  DEFAULT_HINT_LIMIT,
+  nextHintTypedValue,
+} from "../../../apps/nova-shell/src/link-hints-model.js";
+import {
+  buildSiteControlsView,
+  setSitePermissionState,
+  setSiteShieldState,
+  setSiteZoomState,
+  SITE_SHIELD_LEVELS,
+  stepSiteZoomState,
+  toggleSiteShieldState,
+} from "../../../apps/nova-shell/src/site-controls-model.js";
+import {
+  BREACHED_PASSWORDS,
+  buildVaultHealth,
+  buildVaultView,
+  createVaultEntry,
+  DEFAULT_VAULT_ENTRIES,
+  generatePassword,
+  PASSWORD_SCORE_LABELS,
+  passwordScore,
+  vaultMatchesForDomain,
+} from "../../../apps/nova-shell/src/vault-model.js";
+import {
+  buildCaptureRequest,
+  buildCaptureView,
+} from "../../../apps/nova-shell/src/capture-model.js";
+import {
+  buildFocusCommand,
+  buildFocusView,
+  DEFAULT_FOCUS_BLOCKED_SITES,
+  tickFocusSession,
+} from "../../../apps/nova-shell/src/focus-model.js";
+import {
+  AGENT_CAPABILITY_DEFS,
+  AGENT_CAPABILITY_LEVELS,
+  buildAgentPermissionCommand,
+  buildAgentPermissionsView,
+  decideAgentApprovalState,
+  setAgentCapabilityState,
+} from "../../../apps/nova-shell/src/agent-security-model.js";
+import {
+  DEFAULT_AGENT_CONNECTIONS,
+  DEFAULT_AGENT_SCHEDULES,
+  DEFAULT_AGENT_WATCHES,
+  buildAgentConnectionToggleCommand,
+  buildAgentScheduleCreateCommand,
+  buildAgentScheduleToggleCommand,
+  buildAgentWatchRemoveCommand,
+  createAgentScheduleState,
+  removeAgentWatchState,
+  runAgentScheduleState,
+  toggleAgentConnectionState,
+  toggleAgentScheduleState,
+} from "../../../apps/nova-shell/src/agent-automation-model.js";
+import {
+  DEFAULT_AGENT_TASK,
+  advanceAgentPlanState,
+  agentScopeDomainsForTabs,
+  allowAgentPlanStep,
+  buildAgentDryRunPlan,
+  buildAgentModeCommand,
+  buildAgentModeView,
+  startAgentPlanRun,
+  stopAgentModeState,
+  toggleAgentScopeState,
+} from "../../../apps/nova-shell/src/agent-mode-model.js";
+import {
+  DEFAULT_EXTENSIONS,
+  buildExtensionInstallCommand,
+  buildExtensionRemoveCommand,
+  buildExtensionStoreCommand,
+  buildExtensionToggleCommand,
+  buildExtensionsView,
+  createExtensionState,
+  removeExtensionState,
+  toggleExtensionState,
+} from "../../../apps/nova-shell/src/extensions-model.js";
+import {
+  DEFAULT_DEVTOOLS_LOGS,
+  DEVTOOLS_CAUSAL_QUESTIONS,
+  DEVTOOLS_DOM_TREE,
+  DEVTOOLS_NETWORK_ROWS,
+  DEVTOOLS_SOURCE_CODE,
+  appendDevtoolsEvaluation,
+  buildDevtoolsCommand,
+  buildDevtoolsDiagnosticBundle,
+  buildDevtoolsNetworkView,
+} from "../../../apps/nova-shell/src/devtools-model.js";
+import {
+  DEFAULT_RESOURCE_ROWS,
+  buildResourceCommand,
+  buildResourceTruthView,
+  toggleResourceFreezeState,
+} from "../../../apps/nova-shell/src/resources-model.js";
+import {
   ArrowLeft, ArrowRight, ArrowUp, RotateCw, Home, Lock, Star, Shield, ShieldCheck, FileText,
   Puzzle, Settings, History as HistoryIcon, Download, Search, Plus, X,
   MoreVertical, ChevronRight, Globe, Cookie, Zap, Gauge, Palette, Trash2,
@@ -7,11 +210,11 @@ import {
   Camera, Mic, MapPin, ExternalLink, Sun, Moon, Monitor, ChevronDown, Circle, WifiOff, PanelLeft, PanelRight,
   Sparkles, SlidersHorizontal, LayoutGrid, Bookmark, RefreshCw, Ban, Fingerprint, Terminal, Pin,
   Volume2, VolumeX, Link, Copy, Columns2, BookOpen, ChevronUp, Code, FileCode, Database, Activity, Type,
-  EyeOff, KeyRound, ShieldAlert, Dices, LogIn, Layers, ScrollText, Gavel, Radio, Plug,
+  EyeOff, KeyRound, ShieldAlert, Unlock, Dices, LogIn, Layers, ScrollText, Gavel, Radio, Plug,
 } from "lucide-react";
 
 /* ============================================================================
-   Turing — the open project browser (concept shell). Attio-calibrated light-first UI; dark + community themes via tokens.
+   Nova — the open project browser (concept shell). Attio-calibrated light-first UI; dark + community themes via tokens.
    Performance notes (real, not decorative):
    - All styling lives in one injected <style> tag → zero per-render style objects
      for the structural chrome, and the browser's own CSS engine does the work.
@@ -24,6 +227,7 @@ import {
    ========================================================================== */
 
 const DESIGN_W = 1440, DESIGN_H = 900;
+const MAX_VISIBLE_TAB_CHIPS = 6;
 const ENGINE_COMMAND_EVENT = "turing:engine-command";
 
 function emitEngineCommand(type, payload = {}) {
@@ -33,6 +237,34 @@ function emitEngineCommand(type, payload = {}) {
   if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof CustomEvent !== "undefined") {
     window.dispatchEvent(new CustomEvent(ENGINE_COMMAND_EVENT, { detail: command }));
   }
+}
+
+function browserSurfaceRect() {
+  if (typeof window === "undefined") {
+    return { x: 0, y: 0, width: 0, height: 0, units: "css-px", source: "content-viewport" };
+  }
+  const view = typeof document !== "undefined" && document.querySelector
+    ? document.querySelector(".nova .view")
+    : null;
+  if (view && typeof view.getBoundingClientRect === "function") {
+    const rect = view.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.floor(rect.left || 0)),
+      y: Math.max(0, Math.floor(rect.top || 0)),
+      width: Math.max(0, Math.floor(rect.width || 0)),
+      height: Math.max(0, Math.floor(rect.height || 0)),
+      units: "css-px",
+      source: "view-bounds",
+    };
+  }
+  return {
+    x: 0,
+    y: 0,
+    width: Math.max(0, Math.floor(window.innerWidth || 0)),
+    height: Math.max(0, Math.floor(window.innerHeight || 0)),
+    units: "css-px",
+    source: "content-viewport",
+  };
 }
 
 function describeControl(event) {
@@ -48,6 +280,7 @@ function describeControl(event) {
     value: "value" in target ? String(target.value || "").slice(0, 512) : "",
   };
 }
+
 // mirrors --ease-out: the Web Animations API cannot resolve CSS custom properties
 const EASE_OUT = "cubic-bezier(.2,.8,.2,1)";
 let __lastId = 0;
@@ -76,15 +309,24 @@ const CSS = `
 .nova,.nova *{font-family:var(--sans)}
 .stage{
   position:fixed;inset:0;display:flex;flex-direction:column;overflow:hidden;
-  background:var(--ink);font-family:var(--sans);
+  background:transparent;font-family:var(--sans);
 }
 .nova{
   width:100%;height:100%;min-height:100vh;position:relative;
   background:var(--ink);color:var(--tx);display:flex;flex-direction:column;overflow:hidden;
-  font-size:13px;line-height:1.45;letter-spacing:-.01em;
+  font-size:13px;line-height:1.45;letter-spacing:0;
   -webkit-font-smoothing:antialiased;user-select:none;
 }
-button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+.nova.windowed{
+  border-radius:14px;
+  box-shadow:0 24px 70px -24px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.09);
+}
+.nova.maximized{border-radius:0;box-shadow:none}
+button{font:inherit;line-height:1;color:inherit;background:none;border:none;cursor:pointer}
+.nova svg{display:block;flex:none;transform-box:fill-box;transform-origin:center}
+.nova button svg,.nova [role="button"] svg{margin:auto}
+.nova :where(.window-control,.ib,.newtab,.lockb,.xc,.aud,.tst,.avatar,.shbadge,.apqbadge,.sm-ci,.glyph){position:relative;align-items:center;justify-items:center;justify-content:center;text-align:center}
+.nova :where(.window-control,.ib,.newtab,.lockb,.xc,.aud,.tst,.avatar,.shbadge,.apqbadge,.sm-ci,.glyph)>svg{position:absolute;left:50%;top:50%;margin:0;transform:translate(-50%,-50%);pointer-events:none}
 /* ---- light theme ---- */
 .nova.light{
   --ink:#fbfbfc; --c1:#ffffff; --c2:#f7f8f9; --c3:#eef0f2; --c4:#e2e5e8;
@@ -94,6 +336,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
   --good:#0f9955; --bad:#dc3535; --warn:#c07c1d;
   box-shadow:0 30px 90px -18px rgba(30,30,60,.28),0 0 0 1px rgba(0,0,0,.09);
 }
+.nova.light.maximized{box-shadow:none}
 .nova.light ::-webkit-scrollbar-thumb:hover{background:#b9b9c2}
 .nova.light .bar.float{box-shadow:0 12px 32px -12px rgba(30,30,60,.28)}
 .nova.light .pop,.nova.light .toast,.nova.light .banner,.nova.light .findbar,.nova.light .modal{box-shadow:0 18px 48px -14px rgba(30,30,60,.3)}
@@ -107,7 +350,18 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 ::selection{background:var(--ac-soft)}
 
 /* ---- single bar: window controls, nav, tabs-as-text, actions ---- */
-.bar{display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;background:var(--c2);border-bottom:1px solid var(--line);-webkit-app-region:drag;position:relative}
+.bar{display:flex;align-items:center;gap:6px;height:44px;padding:0 10px 0 12px;background:var(--c2);border-bottom:1px solid var(--line);-webkit-app-region:no-drag;position:relative;overflow:hidden}
+.bar-main{display:flex;align-items:center;gap:6px;min-width:0;flex:1;height:100%;overflow:hidden;-webkit-app-region:no-drag}
+.drag-strip{position:absolute;left:0;right:0;top:0;height:12px;z-index:4;-webkit-app-region:drag}
+.bar.windows .drag-strip{right:118px}
+.bar.macos .drag-strip{left:74px}
+.drag-rail{align-self:stretch;flex:0 0 24px;min-width:24px;-webkit-app-region:drag;position:relative}
+.drag-rail::after{content:"";position:absolute;left:11px;top:10px;bottom:10px;width:1px;background:var(--line)}
+.bar.windows .drag-rail{order:2;margin-left:4px;margin-right:2px}
+.bar.macos .drag-rail{order:1;margin-right:2px}
+.bar.windows .bar-main{order:1}
+.bar.windows .window-controls.windows{order:3;margin-left:2px;margin-right:0}
+.bar.macos .bar-main{order:2}
 .bar.float{position:absolute;top:0;left:0;right:0;z-index:66;animation:barin var(--dur-3) var(--ease-out) both;box-shadow:0 12px 32px -12px color-mix(in srgb,var(--tx) 37%,transparent)}
 @keyframes barin{from{transform:translateY(-100%)}to{transform:none}}
 .peek{position:absolute;top:0;left:0;right:0;height:16px;z-index:65}
@@ -120,28 +374,46 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .ttab.pinned{min-width:auto;max-width:120px;background:var(--c1)}
 .ttab.pinned.on{min-width:150px;background:var(--c3)}
 .ttab:active{cursor:grabbing}
-.traffic{display:flex;gap:8px;flex:none}
-.dot{width:11px;height:11px;border-radius:50%;background:var(--c4);transition:background var(--dur-3)}
-.traffic:hover .dot.r{background:#ff5f57}.traffic:hover .dot.y{background:#febc2e}.traffic:hover .dot.g{background:#28c840}
-.nova.light .dot.r{background:#ff5f57}.nova.light .dot.y{background:#febc2e}.nova.light .dot.g{background:#28c840}
-.nova.light .dot{box-shadow:inset 0 0 0 .5px rgba(0,0,0,.12)}
-.nav{display:flex;gap:1px;flex:none;opacity:.35;transition:opacity var(--dur-3)}
+.window-controls{display:flex;align-items:center;justify-content:flex-start;flex:none;height:28px;-webkit-app-region:no-drag}
+.window-control{position:relative;display:grid;place-items:center;place-content:center;flex:none;color:var(--tx2);line-height:0;transition:background var(--dur-2),color var(--dur-2),opacity var(--dur-2)}
+.window-control > svg,.window-control > span{position:absolute;left:50%;top:50%;margin:0;transform:translate(-50%,-50%)}
+.window-controls.macos{gap:8px;width:60px}
+.window-controls.macos .window-control{width:12px;height:12px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
+.window-controls.macos .window-control span{width:5px;height:5px;display:block;opacity:0;transition:opacity var(--dur-2)}
+.window-controls.macos:hover .window-control span{opacity:.65}
+.mac-close{background:#ff5f57}.mac-min{background:#febc2e}.mac-max{background:#28c840}
+.mac-close span{background:linear-gradient(45deg,transparent 40%,#5b1515 40% 60%,transparent 60%),linear-gradient(-45deg,transparent 40%,#5b1515 40% 60%,transparent 60%)}
+.mac-min span{height:1.5px;background:#6f4a00}
+.mac-max span{background:linear-gradient(135deg,#0b5f20 0 48%,transparent 50%)}
+.window-controls.windows{align-self:center;width:92px;margin-left:0;margin-right:0;gap:0;justify-content:flex-end}
+.window-controls.windows .window-control{width:28px;height:28px;border-radius:var(--r);color:var(--tx2)}
+.window-controls.windows .window-control:hover{background:var(--c3);color:var(--tx)}
+.window-controls.windows .win-close:hover{background:#dc3535;color:white}
+.window-controls.windows svg{display:block;margin:auto}
+.nav{display:flex;align-items:center;gap:0;flex:none;opacity:.58;transition:opacity var(--dur-3)}
 .bar:hover .nav{opacity:1}
 .numhint{font-family:var(--mono);font-size:9px;color:var(--tx2);border:1px solid var(--line2);border-radius:4px;padding:0 4px;flex:none;animation:fade var(--dur-3) both}
 .ttab .rn{background:none;border:none;outline:none;color:var(--tx);font-size:12.5px;width:120px;font-family:var(--sans)}
 .ttab.peeking{box-shadow:inset 0 0 0 1px var(--ac-line)}
-.ttabs{position:relative;flex:1;align-self:stretch;display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.ttabs{position:relative;flex:1 1 auto;align-self:stretch;display:flex;align-items:center;gap:2px;min-width:0;overflow:hidden;scrollbar-width:none;-webkit-app-region:drag}
 .ttabs::-webkit-scrollbar{display:none}
 .ttab:hover{background:var(--c3);color:var(--tx2)}
 .ttab:hover .xc{opacity:.6}
 .ttab .xc:hover{background:var(--c4);opacity:1}
-.site{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;height:30px;min-width:0;border-radius:var(--r);color:var(--tx2);font-family:var(--mono);font-size:12px;transition:background var(--dur-2)}
+.site{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;height:30px;min-width:0;border-radius:var(--r);color:var(--tx2);font-family:var(--mono);font-size:12px;line-height:1;transition:background var(--dur-2)}
 .site:hover{background:var(--c3)}
 .site .kbd{font-size:9px;color:var(--tx3);border:1px solid var(--line);border-radius:4px;padding:1px 4px}
+.addrbar{display:flex;align-items:center;gap:8px;padding:5px 12px 7px;flex:none;-webkit-app-region:no-drag}
+.addrbar .site{flex:1;height:34px;justify-content:flex-start;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--c1);font-size:12.5px}
+.addrbar .site:hover{background:var(--c2);border-color:var(--line2)}
+.addrbar .site .ttl{flex:1;text-align:left}
+.addrbar .site .kbd{margin-left:auto}
+.site-lock{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;border-radius:4px;padding:2px;margin:-2px}
+.site-lock:hover{background:var(--c3)}
 .lockb{width:26px;height:26px;border-radius:var(--r);display:grid;place-items:center;color:var(--good);flex:none;transition:background var(--dur-2)}
 .lockb:hover{background:var(--c3)}
-.acts{display:flex;align-items:center;gap:2px;flex:none;margin-left:auto}
-.newtab{width:28px;height:28px;border-radius:var(--r);display:grid;place-items:center;color:var(--tx3);flex:none;transition:background var(--dur-2),color var(--dur-2)}
+.acts{display:flex;align-items:center;justify-content:flex-end;gap:2px;flex:none;margin-left:auto;min-width:0;height:30px;-webkit-app-region:no-drag}
+.newtab{width:28px;height:28px;border-radius:var(--r);display:grid;place-items:center;place-content:center;color:var(--tx3);line-height:0;flex:none;transition:background var(--dur-2),color var(--dur-2)}
 .newtab:hover{background:var(--c3);color:var(--tx)}
 .mid{flex:1;display:flex;min-height:0}
 .main{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -297,6 +569,13 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .live-fr{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
 .live-load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;font-size:12.5px;color:#8b8fa0;background:#fff;z-index:1}
 .live-tag{position:absolute;top:10px;right:14px;z-index:2;font-size:9px;font-weight:700;letter-spacing:.1em;color:#fff;background:var(--bc,#e5484d);border-radius:7px;padding:3px 8px;box-shadow:0 6px 16px -6px rgba(0,0,0,.3);pointer-events:none}
+.live-error{position:absolute;inset:0;z-index:3;display:grid;place-items:center;background:#fff;color:#1d1f25;padding:34px}
+.live-error .box{width:min(560px,100%);border:1px solid #e5e7ee;border-radius:10px;background:#fafbfc;padding:22px;box-shadow:0 18px 48px -30px rgba(20,24,40,.28)}
+.live-error .t{font-size:15px;font-weight:650;margin-bottom:7px;color:#181a20}
+.live-error .d{font-size:12.5px;color:#626977;line-height:1.55;margin-bottom:14px}
+.live-error .meta{display:grid;grid-template-columns:92px 1fr;gap:7px 12px;font-size:11.5px;color:#687082}
+.live-error .meta b{font-family:var(--mono);font-weight:500;color:#252833;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-error button{margin-top:16px;height:30px;padding:0 11px;border-radius:7px;background:#1d4ed8;color:white;font-size:12px;font-weight:600}
 /* boost tint rides the brand var */
 .wp.boost{--bc:var(--boost)}
 /* split view */
@@ -327,7 +606,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .banner .dm{color:var(--tx3);font-size:12px;padding:2px 6px;border-radius:var(--r-sm)}
 .banner .dm:hover{background:var(--c3);color:var(--tx)}
 /* audio chip glyph */
-.aud{width:16px;height:16px;margin:-2px;border-radius:var(--r-sm);display:grid;place-items:center;color:var(--tx3);flex:none;position:relative}
+.aud{width:16px;height:16px;margin:-2px;border-radius:var(--r-sm);display:grid;place-items:center;place-content:center;line-height:0;color:var(--tx3);flex:none;position:relative}
 .aud:hover{background:var(--c4);color:var(--tx)}
 /* link preview */
 .linkpill{position:sticky;bottom:10px;left:12px;display:inline-block;background:var(--c2);border:1px solid var(--line);border-radius:var(--r);padding:4px 9px;font-size:10.5px;color:var(--tx2);animation:fade var(--dur-2) both;z-index:4;margin:0 0 10px 12px}
@@ -346,7 +625,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .wbtn:hover{background:var(--c2);color:var(--tx)}
 
 /* ---- shared icon button ---- */
-.ib{width:32px;height:32px;border-radius:var(--r);display:grid;place-items:center;color:var(--tx2);transition:background var(--dur-2),color var(--dur-2),transform .06s;-webkit-app-region:no-drag}
+.ib{width:30px;height:30px;min-width:30px;border-radius:var(--r);display:grid;place-items:center;place-content:center;color:var(--tx2);line-height:0;transition:background var(--dur-2),color var(--dur-2),transform .06s;-webkit-app-region:no-drag;flex:none}
 .ib:hover{background:var(--c3);color:var(--tx)}
 .ib:active{transform:scale(.94)}
 .ib.off{color:var(--tx3);cursor:default}
@@ -360,7 +639,12 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .bk .fav{width:14px;height:14px;border-radius:4px;display:grid;place-items:center;font-size:8px;font-weight:700;flex:none}
 
 /* ---- viewport ---- */
-.view{flex:1;overflow:hidden;position:relative;background:var(--ink)}
+.view{flex:1;overflow:hidden;position:relative;background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(247,249,252,.96)),linear-gradient(90deg,transparent 0,rgba(10,20,45,.045) 35%,transparent 70%),var(--c1)}
+.view::before{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(#edf1f6 0 0) 40px 40px/min(520px,42vw) 22px no-repeat,linear-gradient(#f3f6fa 0 0) 40px 82px/min(760px,62vw) 12px no-repeat,linear-gradient(#f3f6fa 0 0) 40px 110px/min(680px,56vw) 12px no-repeat,linear-gradient(#eef2f7 0 0) 40px 168px/calc(100% - 80px) 1px no-repeat;opacity:.78}
+.view-nt::before{display:none}
+.nova:not(.light) .view{background:var(--ink)}
+.nova:not(.light) .view::before{display:none}
+.view>*{position:relative}
 .scroll{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden}
 
 /* ---- new tab ---- */
@@ -416,8 +700,10 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .row .ico{width:16px;display:grid;place-items:center;color:var(--tx3);flex:none}
 .row .meta{flex:1;min-width:0}
 .row .meta .t{font-size:13px;font-weight:500}
-.row .meta .d{font-size:12px;color:var(--tx3);margin-top:2px}
-.row .val{color:var(--tx2);font-size:12px;font-family:var(--mono)}
+.row .meta .d{font-size:12px;color:var(--tx3);margin-top:2px;overflow-wrap:anywhere}
+.row .val{color:var(--tx2);font-size:12px;font-family:var(--mono);text-align:right;max-width:220px;overflow-wrap:anywhere}
+.tmet{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap;margin-left:auto}
+.tmet .mb{font-size:10px;color:var(--tx2);background:var(--c3);border:1px solid var(--line2);border-radius:6px;padding:2px 5px}
 
 /* switch */
 .sw{width:38px;height:22px;border-radius:var(--r-lg);background:var(--c4);position:relative;flex:none;transition:background var(--dur-3);cursor:pointer}
@@ -554,7 +840,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 
 /* ---- restored: perf pill, localhost strip, shield lines ---- */
-.perfpill{display:flex;align-items:center;gap:5px;height:28px;padding:0 10px;border-radius:var(--r);font-family:var(--mono);font-size:11px;color:var(--tx3);transition:background var(--dur-2),color var(--dur-2);white-space:nowrap}
+.perfpill{display:flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 8px;border-radius:var(--r);font-family:var(--mono);font-size:11px;line-height:1;color:var(--tx3);transition:background var(--dur-2),color var(--dur-2);white-space:nowrap;flex:none}
 .perfpill:hover{background:var(--c3);color:var(--tx2)}
 .perfpill b{color:var(--tx2);font-weight:500;font-variant-numeric:tabular-nums}
 .lhost{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--c2);font-family:var(--mono);font-size:12px;color:var(--tx);transition:background var(--dur-2)}
@@ -592,7 +878,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .spn{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .spch{color:var(--tx3);flex:none}
 .avmenu{position:relative}
-.av-sp{position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:4px;border:2px solid var(--c1);box-sizing:content-box}
+.av-sp{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border-radius:4px;border:2px solid var(--c1);box-sizing:content-box}
 .pop.acct{width:248px !important}
 .pop.acct .mitem{height:27px;font-size:12px;gap:8px}
 .pop.acct .mitem svg{width:14px;height:14px}
@@ -606,18 +892,18 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .acct-id .t{font-size:12.5px;font-weight:600}
 .acct-id .s{font-size:10.5px;color:var(--tx3);margin-top:1px}
 .acct-l{font-size:9.5px;font-weight:600;color:var(--tx3);padding:5px 10px 3px;letter-spacing:.03em}
-.bar-sep{width:1px;height:16px;background:var(--line2);flex:none;margin:0 4px;opacity:.7}
-.zoomchip{height:22px;padding:0 8px;border-radius:var(--r-sm);border:1px solid var(--ac-line);background:var(--ac-soft);color:var(--ac);font-size:10.5px;flex:none;margin-left:auto;transition:filter var(--dur-2);-webkit-app-region:no-drag}
+.bar-sep{width:1px;height:18px;background:var(--line2);flex:none;margin:0 4px;opacity:.7}
+.zoomchip{height:22px;padding:0 7px;border-radius:var(--r-sm);border:1px solid var(--ac-line);background:var(--ac-soft);color:var(--ac);font-size:10.5px;flex:none;margin-left:auto;transition:filter var(--dur-2);-webkit-app-region:no-drag}
 .zoomchip:hover{filter:brightness(1.08)}
 .spdot{width:9px;height:9px;border-radius:4px;flex:none}
-.avatar{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:600;font-family:var(--mono);color:var(--tx2);background:var(--c3);border:1px solid var(--line2);flex:none;transition:border-color var(--dur-2),color var(--dur-2);text-transform:uppercase}
+.avatar{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;line-height:28px;font-weight:600;font-family:var(--mono);color:var(--tx2);background:var(--c3);border:1px solid var(--line2);flex:none;transition:border-color var(--dur-2),color var(--dur-2);text-transform:uppercase}
 .avatar:hover{border-color:var(--ac-line);color:var(--tx)}
 .little{position:absolute;right:48px;bottom:48px;width:560px;height:380px;z-index:58;background:var(--c1);border:1px solid var(--line2);border-radius:var(--r-lg);overflow:hidden;display:flex;flex-direction:column;box-shadow:0 40px 100px -20px color-mix(in srgb,var(--tx) 40%,transparent);animation:pop var(--dur-3) both}
 .little-h{display:flex;align-items:center;gap:9px;height:34px;padding:0 8px 0 12px;border-bottom:1px solid var(--line);background:var(--c2);flex:none;font-size:11px}
 .little-h .u{font-family:var(--mono);color:var(--tx3);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .little-h .lb{font-size:10px;color:var(--ac);border:1px solid var(--ac-line);border-radius:var(--r-sm);padding:2px 7px}
 .little .scroll{flex:1}
-/* ===== Turing: project inspector ===== */
+/* ===== Nova: project inspector ===== */
 .si{position:absolute;top:44px;right:0;bottom:0;width:340px;z-index:60;background:var(--c1);border-left:1px solid var(--line2);display:flex;flex-direction:column;animation:slidein var(--dur-3) var(--ease-out) both;box-shadow:-24px 0 60px -30px color-mix(in srgb,var(--tx) 31%,transparent)}
 .si-h{display:flex;align-items:center;gap:9px;height:44px;padding:0 14px;border-bottom:1px solid var(--line);flex:none}
 .si-t{font-size:13px;font-weight:600}
@@ -778,15 +1064,16 @@ body.tdrag .ttab{cursor:grabbing}
 .dropsp{display:flex;align-items:center;gap:7px;height:28px;padding:0 12px;border-radius:var(--r);border:1px dashed var(--line2);font-size:11.5px;color:var(--tx2);transition:border-color var(--dur-2),background var(--dur-2),transform var(--dur-2)}
 .dropsp.hot{border-color:var(--ac);border-style:solid;background:var(--ac-soft);color:var(--tx);transform:scale(1.05)}
 /* ---- no-shift chip geometry ---- */
-.ttab{display:flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:var(--r);color:var(--tx2);font-size:12px;transition:background var(--dur-2),color var(--dur-2);cursor:default;animation:chipin var(--dur-3) var(--ease-out);position:relative;flex:1 1 118px;min-width:54px;max-width:190px;overflow:hidden;padding-right:26px}
+.ttab{display:flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:var(--r);color:var(--tx2);font-size:12px;line-height:1;transition:background var(--dur-2),color var(--dur-2);cursor:default;animation:chipin var(--dur-3) var(--ease-out);position:relative;flex:1 1 116px;min-width:70px;max-width:156px;overflow:hidden;padding-right:24px;-webkit-app-region:no-drag}
+.ttabs .ovf,.ttabs .gpill,.ttabs .trun{-webkit-app-region:no-drag}
 .ttab.on .ttl{cursor:text}
 .ttab.on .tst{position:relative}
 .tsearch{position:absolute;inset:-2px;z-index:1;display:grid;place-items:center;background:var(--c1);color:var(--ac);opacity:0;transition:opacity var(--dur-2);border-radius:4px}
 .ttab.on:hover .tsearch{opacity:1}
 .ttab.on:hover{box-shadow:inset 0 0 0 1.5px var(--ac-line)}
-.ttab .ttl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:clip;min-width:0;mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent);-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent)}
+.ttab .ttl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ttab .xc::after,.aud::after{content:"";position:absolute;inset:-5px;border-radius:inherit}
-.ttab .xc{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;flex:none;opacity:0;transition:opacity var(--dur-2),background var(--dur-2);position:absolute;right:5px;top:50%;transform:translateY(-50%)}
+.ttab .xc{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;place-content:center;line-height:0;flex:none;opacity:0;transition:opacity var(--dur-2),background var(--dur-2);position:absolute;right:5px;top:50%;transform:translateY(-50%);overflow:hidden}
 .ttab:hover .xc,.ttab.on .xc{opacity:.75}
 .ttab .kbd{font-size:9px;color:var(--tx3);border:1px solid var(--line);border-radius:4px;padding:1px 4px;font-family:var(--mono);flex:none;display:none}
 .ttab.on{background:var(--c3);color:var(--tx);box-shadow:inset 0 0 0 1px var(--line2)}
@@ -794,19 +1081,18 @@ body.tdrag .ttab{cursor:grabbing}
 .nova.light .ttab.on{background:var(--c1);box-shadow:inset 0 0 0 1px var(--line2),0 1px 3px rgba(23,24,26,.08),0 1px 1px rgba(23,24,26,.04)}
 .nova.light .ttab:not(.on):hover .ttl{color:var(--tx)}
 .ttab:not(.on):hover{background:var(--c2)}
-.tst{width:12px;height:12px;flex:none;display:grid;place-items:center}
+.tst{width:14px;height:14px;flex:none;display:grid;place-items:center;place-content:center;line-height:0;overflow:hidden}
 .tdot{width:5px;height:5px;border-radius:50%;background:transparent}
 .tfav{border-radius:4px;display:block;object-fit:cover}
 .tspin{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--ac-soft);border-top-color:var(--ac);animation:tsp .7s linear infinite}
 @keyframes tsp{to{transform:rotate(360deg)}}
 .terr{width:6px;height:6px;border-radius:50%;background:var(--bad)}
-.ttab.err .ttl{color:var(--tx2);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--bad) 45%,transparent);text-decoration-thickness:1px}
-.ttab.err:hover .ttl{text-decoration:none}
+.ttab.err .ttl{color:var(--tx2)}
 /* ---- overflow ---- */
-.ovf{display:flex;align-items:center;gap:4px;height:26px;padding:0 8px;border-radius:var(--r);color:var(--tx3);flex:none;border:1px solid var(--line)}
+.ovf{display:flex;align-items:center;justify-content:center;gap:4px;height:28px;min-width:28px;padding:0 7px;border-radius:var(--r);color:var(--tx3);line-height:0;flex:none;border:1px solid var(--line);-webkit-app-region:no-drag}
 .ovf:hover{background:var(--c2);color:var(--tx2)}
 .ovf.on{background:var(--c3);color:var(--tx)}
-.ovf .mono{font-size:10px}
+.ovf .mono{font-size:10px;line-height:1}
 .mitem.ovf-in{padding-left:22px}
 /* ---- frozen-neighbor drag ---- */
 .ttab.ghost{opacity:.3}
@@ -828,7 +1114,7 @@ body.tdrag .newtab:hover,body.tdrag .ovf:hover{background:transparent;color:var(
 /* ---- vtabs parity ---- */
 .vtab{display:flex;align-items:center;gap:8px;height:27px;padding:0 26px 0 7px;border-radius:var(--r-sm);color:var(--tx3);font-size:12.5px;cursor:default;transition:background var(--dur-2),color var(--dur-2);position:relative}
 .vtab .tst{flex:none}
-.vtab .xc{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;flex:none;opacity:0;transition:opacity var(--dur-2);position:absolute;right:5px;top:50%;transform:translateY(-50%)}
+.vtab .xc{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;place-content:center;line-height:0;flex:none;opacity:0;transition:opacity var(--dur-2);position:absolute;right:5px;top:50%;transform:translateY(-50%);overflow:hidden}
 .vtab:hover .xc,.vtab.on .xc{opacity:.75}
 .vtab.on{background:var(--c3);color:var(--tx);box-shadow:inset 0 0 0 1px var(--line2)}
 .vtab.err .ttl{color:var(--tx2);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--bad) 45%,transparent);text-decoration-thickness:1px}
@@ -845,7 +1131,7 @@ body.tdrag .newtab:hover,body.tdrag .ovf:hover{background:transparent;color:var(
 /* ---- groups v6: inline pill, tinted run — the label lives in the flow ---- */
 .trun .ttab{animation:chipin var(--dur-3) var(--ease-out) both}
 @keyframes chipin{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
-.trun{display:flex;align-items:center;gap:2px;min-width:0;flex:0 1 auto;padding:2px 3px;border-radius:calc(var(--r) + 2px);background:color-mix(in srgb,var(--gc) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gc) 16%,transparent)}
+.trun{display:flex;align-items:center;gap:2px;min-width:0;max-width:100%;overflow:hidden;flex:1 1 auto;padding:2px 3px;border-radius:calc(var(--r) + 2px);background:color-mix(in srgb,var(--gc) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gc) 16%,transparent)}
 .gpill{display:flex;align-items:center;height:20px;padding:0 9px;border-radius:var(--r-sm);flex:none;background:color-mix(in srgb,var(--gc) 15%,transparent);color:var(--gc);font-size:10.5px;font-weight:650;letter-spacing:.01em;white-space:nowrap;cursor:pointer;transition:background var(--dur-2)}
 .gpill:hover{background:color-mix(in srgb,var(--gc) 26%,transparent)}
 .gpill .gp-c{width:0;opacity:0;margin-left:0;transition:width var(--dur-2),opacity var(--dur-2),margin-left var(--dur-2);transform:rotate(180deg)}
@@ -1005,7 +1291,7 @@ body.tdrag .gpill{cursor:grabbing}
 .permrow .seg button{font-size:10px;padding:3px 7px}
 /* ---- tab groups · quiet segments ---- */
 .tseg-d{width:6px;height:6px;border-radius:2px;background:var(--gc);flex:none}
-/* ---- Ask Turing panel ---- */
+/* ---- Ask Nova panel ---- */
 .aiwrap{position:absolute;right:18px;bottom:18px;z-index:59;width:404px;max-width:calc(100% - 36px);height:min(628px,calc(100% - 96px));background:var(--c1);border:1px solid var(--line2);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 36px 88px -28px color-mix(in srgb,var(--tx) 50%,transparent),0 6px 20px -8px color-mix(in srgb,var(--tx) 24%,transparent),0 0 0 1px rgba(0,0,0,.04);animation:aipop .22s var(--ease-out) both;transform-origin:bottom right}
 @keyframes aipop{from{opacity:0;transform:translateY(18px) scale(.965)}to{opacity:1;transform:none}}
 @keyframes slidein{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
@@ -1017,7 +1303,7 @@ body.tdrag .gpill{cursor:grabbing}
 .ai-hbtn{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--tx3);flex:none;transition:background var(--dur-2),color var(--dur-2)}
 .ai-hbtn:hover{background:var(--c2);color:var(--tx2)}
 .ai-menu{position:absolute;bottom:60px;left:12px;right:12px;background:var(--c2);border:1px solid var(--line2);border-radius:10px;padding:5px;box-shadow:0 18px 48px -14px color-mix(in srgb,var(--tx) 31%,transparent);animation:pop var(--dur-2) both;z-index:5;max-height:280px;overflow-y:auto}
-/* ---- Ask Turing: threads, streaming, rich messages ---- */
+/* ---- Ask Nova: threads, streaming, rich messages ---- */
 .aiwrap.wide{width:648px;height:min(760px,calc(100% - 96px))}
 .ai-hbtn.on{background:var(--ac-soft);color:var(--ac)}
 .ai-gap{height:7px}
@@ -1137,7 +1423,7 @@ body.tdrag .gpill{cursor:grabbing}
 .pi-spin{width:13px;height:13px;border-radius:50%;border:2px solid color-mix(in srgb,#fff 35%,transparent);border-top-color:#fff;animation:pispin .7s linear infinite}
 @keyframes pispin{to{transform:rotate(360deg)}}
 .pi-wrap .ai-menu{bottom:calc(100% - 2px);left:12px;right:12px}
-/* ---- Turing Shield panel ---- */
+/* ---- Nova Shield panel ---- */
 .pop.shp{padding-bottom:0;overflow:hidden}
 .shp-hero{display:flex;align-items:center;gap:12px;padding:14px 16px 12px}
 .shp-big{font-size:34px;font-weight:600;line-height:1;color:var(--ac);letter-spacing:-.03em}
@@ -1175,7 +1461,7 @@ body.tdrag .gpill{cursor:grabbing}
 .shp-foot b{color:var(--tx2)}
 .shp-foot button{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--tx2);padding:4px 8px;border-radius:7px}
 .shp-foot button:hover{background:var(--c3);color:var(--tx)}
-.shbadge{position:absolute;top:2px;right:1px;min-width:13px;height:13px;padding:0 3px;border-radius:7px;background:color-mix(in srgb,var(--ac) 74%,#000);color:#fff;font-size:8.5px;font-weight:700;display:grid;place-items:center;font-family:var(--mono);pointer-events:none}
+.shbadge{position:absolute;top:1px;right:0;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:color-mix(in srgb,var(--ac) 74%,#000);color:#fff;font-size:8px;line-height:14px;font-weight:700;display:flex;align-items:center;justify-content:center;font-family:var(--mono);pointer-events:none}
 /* ---- password vault ---- */
 .kdot{position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:var(--good);pointer-events:none}
 .vlock{display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;padding:44px 20px;background:var(--c2);border:1px solid var(--line);border-radius:var(--r-lg)}
@@ -1304,7 +1590,7 @@ body.tdrag .gpill{cursor:grabbing}
 .wch-x{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;color:var(--tx3);flex:none}
 .wch-x:hover{background:var(--c4);color:var(--bad)}
 /* ---- approval queue ---- */
-.apqbadge{position:absolute;top:2px;right:1px;min-width:13px;height:13px;padding:0 3px;border-radius:7px;background:var(--warn);color:#1a1206;font-size:8.5px;font-weight:700;display:grid;place-items:center}
+.apqbadge{position:absolute;top:1px;right:0;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:var(--warn);color:#1a1206;font-size:8px;line-height:14px;font-weight:700;display:flex;align-items:center;justify-content:center;font-family:var(--mono);pointer-events:none}
 .apq-list{max-height:330px;overflow-y:auto;padding:6px}
 .apq-it{padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--c1);margin-bottom:6px}
 .apq-top{display:flex;align-items:center;gap:8px}
@@ -1592,7 +1878,7 @@ const FAV = (bg, fg) => ({ background: bg, color: fg || "#fff" });
 const site = (letter) => ({ letter, style: { background: "rgba(255,255,255,.06)", color: "#c6c6cd" } });
 
 const TABS0 = [
-  { id: 1, title: "Turing — New Tab", url: "nova://newtab", secure: true, heat: 1 },
+  { id: 1, title: "Nova — New Tab", url: "nova://newtab", secure: true, heat: 1 },
   { id: 2, title: "Linear – The issue tracker built for speed", url: "linear.app/nova/team", secure: true, heat: 0, group: "sg1" },
   { id: 3, title: "Vercel — v0.app", url: "v0.app/chat", secure: true, heat: 0, group: "sg1" },
   { id: 5, title: "GitHub · nova-project", url: "github.com/nova/shell", secure: true, heat: 1, group: "sg1" },
@@ -1605,6 +1891,18 @@ const GROUPS0 = {
   sg1: { name: "Build", color: "#2e8dff", collapsed: false },
   sg2: { name: "Money", color: "#7ee2a8", collapsed: true },
 };
+function initialTabsForRuntime() {
+  if (typeof window === "undefined") return TABS0;
+  return createRuntimeTabs(TABS0, requestedTabCountFromLocation());
+}
+
+function browserProfileStorage() {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
 
 const QUICKS = [
   site("▲", "#000", "#fff"), site("L", "#5e6ad2"), site("M", "#5b3df5"),
@@ -1619,16 +1917,8 @@ const BOOKMARKS = [
   site("G", "#24292f"), site("F", "#0055ff"), site("S", "#635bff"), site("N", "#000"),
 ].map((s, i) => ({ ...s, name: ["Linear", "Vercel", "Mercury", "GitHub", "Figma", "Stripe", "Notion"][i] }));
 
-const EXTENSIONS = [
-  { icon: ShieldCheck, nm: "Turing Shield", by: "Nova Labs", desc: "Blocks ads, trackers, and fingerprinting across every site. Built in — always on.", on: true, perms: "All sites", built: true },
-  { icon: Key, nm: "Vault Password Manager", by: "vault.io", desc: "Autofill logins and generate strong passwords, secured with end-to-end encryption.", on: true, perms: "All sites" },
-  { icon: Palette, nm: "ColorPeek", by: "Studio Eleven", desc: "Eyedropper and palette extractor for any page. Grab hex, HSL, and Tailwind tokens.", on: true, perms: "On click" },
-  { icon: Eye, nm: "Reader Mode+", by: "Quiet Software", desc: "Strips clutter for a clean, typographic reading view with adjustable width.", on: false, perms: "On click" },
-  { icon: Bookmark, nm: "Raindrop", by: "Raindrop.io", desc: "Save pages, articles, and links to collections that sync across your devices.", on: true, perms: "All sites" },
-  { icon: Blocks, nm: "React DevTools", by: "Meta", desc: "Inspect component trees, props, and hooks for React apps you build.", on: true, perms: "localhost" },
-  { icon: Type, nm: "Comprehensive Writing Suite — Grammar, Style & Tone for Email, Docs, and Long-Form Publishing (Professional Edition)", by: "quietwrite.software", desc: "Real-time grammar, clarity, and tone suggestions across every site you write on. Understands context, matches your voice, and keeps everything on device — even store descriptions this long clamp cleanly after three lines.", on: false, perms: "All sites · Clipboard · Downloads · Notifications" },
-];
-EXTENSIONS.forEach((e, i) => { e.ver = ["4.2.1", "1.18.0", "0.9.3", "2.0.0", "6.4.12", "5.3.1", "1.0.0-beta.7"][i]; e.sz = ["2.1", "8.4", "0.6", "1.2", "5.7", "3.3", "48.9"][i] + " MB"; });
+const EXTENSION_ICONS = { shield: ShieldCheck, key: Key, palette: Palette, eye: Eye, bookmark: Bookmark, blocks: Blocks, type: Type };
+const EXTENSIONS = DEFAULT_EXTENSIONS;
 
 const COOKIES = [
   { name: "linear.app", count: 8, size: "142 KB", type: "First-party", secure: true },
@@ -1641,32 +1931,7 @@ const COOKIES = [
   { name: "stripe.com", count: 7, size: "96 KB", type: "First-party", secure: true },
 ];
 
-const HSITES = [
-  { t: "Linear — The issue tracker built for speed", u: "linear.app/nova/team/active", f: site("L", "#5e6ad2") },
-  { t: "v0.app — Generative UI", u: "v0.app/chat/browser-concept", f: site("▲", "#000", "#fff") },
-  { t: "Mercury Dashboard", u: "mercury.com/dashboard", f: site("M", "#5b3df5") },
-  { t: "GitHub · nova/shell — Pull Requests", u: "github.com/nova/shell/pulls", f: site("G", "#24292f") },
-  { t: "Figma — Nova Design System", u: "figma.com/file/nova-ds", f: site("F", "#0055ff") },
-  { t: "Ramp — Spend management", u: "ramp.com/expenses", f: site("R", "#e5ff44", "#000") },
-  { t: "Framer Motion — Documentation", u: "motion.dev/docs/react-animation", f: site("◈", "#0099ff") },
-  { t: "Stripe Docs — Payment Intents", u: "stripe.com/docs/payments", f: site("S", "#635bff") },
-  { t: "Tailwind CSS v4 — Upgrade guide", u: "tailwindcss.com/docs/v4", f: site("T", "#38bdf8", "#000") },
-  { t: "MDN — content-visibility", u: "developer.mozilla.org/CSS/content-visibility", f: site("M", "#000", "#fff") },
-  { t: "Supabase — Row Level Security", u: "supabase.com/docs/auth/rls", f: site("S", "#3ecf8e", "#000") },
-  { t: "Hacker News", u: "news.ycombinator.com", f: site("Y", "#ff6600") },
-];
-const DAYS = ["Today", "Today", "Today", "Yesterday", "Yesterday", "Mon, Jul 13", "Sun, Jul 12", "Sat, Jul 11"];
-const HISTORY = Array.from({ length: 400 }, (_, i) => {
-  const s = HSITES[i % HSITES.length];
-  const day = DAYS[Math.min(DAYS.length - 1, Math.floor(i / 52))];
-  const h = 23 - (i % 14); const m = (i * 7) % 60;
-  const hh = ((h + 11) % 12) + 1; const ap = h < 12 ? "AM" : "PM";
-  const stress = i % 40 === 27;
-  const stress2 = i % 40 === 39;
-  const t = stress ? "RFC 9110 — HTTP Semantics: a very long specification title that keeps going to prove truncation never breaks the row layout even at absurd lengths — Section 8.4.1 Content-Negotiation Weighting and Quality Values in Multi-Range Byte-Serving Responses" : stress2 ? "日本語のタイトル · emoji stress 🚀🔧🧪 · مرحبا · very-long-unbroken-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" : s.t;
-  const u = stress ? "www.rfc-editor.org/rfc/rfc9110.html#name-content-negotiation-weighting-and-quality-values-extremely-long-anchor" : s.u;
-  return { id: i, t, u, f: s.f, day, tm: `${hh}:${String(m).padStart(2, "0")} ${ap}` };
-});
+const HISTORY = DEFAULT_HISTORY_ENTRIES;
 
 /* ---------- tiny virtual-list hook ---------- */
 function useVirtual(ref, rowH, count, over = 6) {
@@ -1679,9 +1944,13 @@ function useVirtual(ref, rowH, count, over = 6) {
     el.addEventListener("scroll", on, { passive: true });
     return () => el.removeEventListener("scroll", on);
   }, [ref]);
-  const start = Math.max(0, Math.floor(top / rowH) - over);
-  const end = Math.min(count, Math.ceil((top + h) / rowH) + over);
-  return { start, end, pad: count * rowH };
+  return calculateVirtualWindow({
+    scrollTop: top,
+    viewportHeight: h,
+    rowHeight: rowH,
+    count,
+    overscan: over,
+  });
 }
 
 /* ---------- primitives ---------- */
@@ -1699,25 +1968,10 @@ const Row = memo(function Row({ icon, title, desc, children }) {
   );
 });
 
-const FavImg = memo(function FavImg({ d, size = 12 }) {
-  const [err, setErr] = useState(false);
-  if (err || !d || !d.includes(".")) return <i className="tdot" style={{ background: "var(--c4)" }} />;
-  if (!REMOTE_FAVICONS) return <i className="tdot" style={{ background: "var(--c4)" }} />;
-  return <img className="tfav" width={size} height={size} loading="lazy" decoding="async"
-    src={"https://www.google.com/s2/favicons?domain=" + d + "&sz=32"} alt="" onError={() => setErr(true)} />;
-});
-
 function Fav({ f, size }) {
   const s = size || 15;
   const ff = f || {};
   return <div className="fav" style={{ ...(ff.style || { background: "var(--c4)" }), width: s, height: s }}>{ff.letter || ""}</div>;
-}
-
-function UrlText({ url }) {
-  const i = url.indexOf("/");
-  const dom = i === -1 ? url : url.slice(0, i);
-  const path = i === -1 ? "" : url.slice(i);
-  return <span className="ttl mono" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dom}<span style={{ color: "var(--tx2)" }}>{path}</span></span>;
 }
 
 const VTabs = memo(function VTabs({ tabs, active, onSelect, onClose, onAdd, right, groups = {}, onToggleGroup, onCtx, onDropRow }) {
@@ -1759,12 +2013,8 @@ const VTabs = memo(function VTabs({ tabs, active, onSelect, onClose, onAdd, righ
       },
     });
   };
-  // Dia-style zones: new tab · pinned · group sections · divider · loose tabs
-  const pinned = tabs.filter((t) => t.pin);
-  const order = [];
-  const seen = new Set();
-  tabs.forEach((t) => { if (t.group && groups[t.group] && !seen.has(t.group)) { seen.add(t.group); order.push(t.group); } });
-  const loose = tabs.filter((t) => !t.pin && !(t.group && groups[t.group]));
+  // Dia-style zones: new tab, pinned, group sections, divider, loose tabs.
+  const sidebar = useMemo(() => buildSidebarSections(tabs, groups), [tabs, groups]);
 
   const Row = (t) => (
     <div key={t.id} className={"vtab" + (t.id === active ? " on" : "") + (t.status === "error" ? " err" : "")} data-id={t.id} title={t.title}
@@ -1787,13 +2037,11 @@ const VTabs = memo(function VTabs({ tabs, active, onSelect, onClose, onAdd, righ
   return (
     <div className={"vtabs" + (right ? " right" : "")}>
       <button className="vnew-top" onClick={onAdd}><Plus size={13} /> New Tab <span className="kbd" style={{ marginLeft: "auto" }}>⌘T</span></button>
-      {pinned.length > 0 && (<>
-        <div className="vzone">{pinned.map(Row)}</div>
+      {sidebar.hasPinned && (<>
+        <div className="vzone">{sidebar.pinned.map(Row)}</div>
         <div className="vsep" />
       </>)}
-      {order.map((gid) => {
-        const g = groups[gid];
-        const members = tabs.filter((t) => t.group === gid);
+      {sidebar.sections.map(({ gid, group: g, members }) => {
         return (
           <div key={gid} className="vsec" data-gid={gid}>
             <button className="vsec-h" onClick={() => onToggleGroup && onToggleGroup(gid)}>
@@ -1806,8 +2054,8 @@ const VTabs = memo(function VTabs({ tabs, active, onSelect, onClose, onAdd, righ
           </div>
         );
       })}
-      {order.length > 0 && loose.length > 0 && <div className="vsep" />}
-      <div className="vzone">{loose.map(Row)}</div>
+      {sidebar.hasLooseAfterGroups && <div className="vsep" />}
+      <div className="vzone">{sidebar.loose.map(Row)}</div>
     </div>
   );
 });
@@ -1829,25 +2077,40 @@ const HRow = memo(function HRow({ item, y, onDel, dayTag, selected, onSel }) {
 
 /* ============================================================================ */
 export default function Nova() {
-  const [tabs, setTabs] = useState(TABS0);
-  const [active, setActive] = useState(2);
+  const platform = useMemo(() => detectHostPlatform(), []);
+  const forcedWindowFrame = useMemo(() => forcedWindowFrameState(), []);
+  const bootProfileResult = useMemo(() => loadProfileSessionSnapshot(browserProfileStorage()), []);
+  const bootProfile = bootProfileResult.ok ? bootProfileResult.snapshot : null;
+  const bootRestoresTabs = Boolean(bootProfile?.flags?.restoreSession);
+  const bootTabs = useMemo(() => (bootRestoresTabs && bootProfile?.tabs?.length ? bootProfile.tabs : initialTabsForRuntime()), [bootProfile, bootRestoresTabs]);
+  const bootActive = useMemo(() => (
+    bootRestoresTabs && bootProfile?.activeTabId && bootTabs.some((tab) => tab.id === bootProfile.activeTabId)
+      ? bootProfile.activeTabId
+      : bootTabs.some((tab) => tab.id === 2) ? 2 : bootTabs[0].id
+  ), [bootProfile, bootRestoresTabs, bootTabs]);
+  const [maximized, setMaximized] = useState(() => (forcedWindowFrame ? forcedWindowFrame === "maximized" : isWindowMaximizedLike()));
+  const [tabs, setTabs] = useState(bootTabs);
+  const [active, setActive] = useState(bootActive);
   const [view, setView] = useState("newtab"); // newtab|settings|history|extensions|downloads
   const [setSec, setSetSec] = useState("privacy");
   const [heroFocus, setHeroFocus] = useState(false);
   const [pop, setPop] = useState(null); // menu|security|shield|ext|downloads|vault
-  const [shieldSites, setShieldSites] = useState({});   // domain -> standard | strict | off
+  const [shieldSites, setShieldSites] = useState(() => bootProfile?.shieldSites || {});   // domain -> standard | strict | off
+  const shieldSitesRef = useRef({}); shieldSitesRef.current = shieldSites;
   const [vault, setVault] = useState(VAULT0);
   const [vaultLocked, setVaultLocked] = useState(true);
   const [findOpen, setFindOpen] = useState(false);
   const [hints, setHints] = useState(false);
   const [tabSearch, setTabSearch] = useState(false);
-  const [reading, setReading] = useState(READ0);
-  const [notesBySpace, setNotesBySpace] = useState({});
+  const [reading, setReading] = useState(() => (bootProfile ? bootProfile.reading : READ0));
+  const [notesBySpace, setNotesBySpace] = useState(() => bootProfile?.notesBySpace || {});
   const [side, setSide] = useState(null);          // reading | notes
   const [taskm, setTaskm] = useState(false);
-  const [sitePerms, setSitePerms] = useState({});
+  const [sitePerms, setSitePerms] = useState(() => bootProfile?.sitePerms || {});
+  const sitePermsRef = useRef({}); sitePermsRef.current = sitePerms;
   const [capture, setCapture] = useState(false);
   const [focusOpen, setFocusOpen] = useState(false);
+  const [shellData, setShellData] = useState(() => (typeof window !== "undefined" ? window.__TURING_SHELL_DATA__ : null));
   const [foMins, setFoMins] = useState(25);
   const [foRun, setFoRun] = useState(false);
   const [foLeft, setFoLeft] = useState(25 * 60);
@@ -1865,25 +2128,19 @@ export default function Nova() {
   const [dock, setDock] = useState(false);
   const [dockTab, setDockTab] = useState("elements");
   const [shortcuts, setShortcuts] = useState(false);
-  const [bkbar, setBkbar] = useState(false);
-  const [tabPos, setTabPos] = useState("top");
+  const [tabPos, setTabPos] = useState(() => bootProfile?.tabPosition || "top");
   const [zen, setZen] = useState(false);
   const [peek, setPeek] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [viewportReady, setViewportReady] = useState(false);
   const loadRef = useRef(null);
-  const [flags, setFlags] = useState({
-    adblock: true, https: true, dnt: true, block3p: true, fingerprint: true,
-    safeBrowse: true, memSaver: true, energy: false, preload: true, hwaccel: true,
-    prefetch: true, quic: true, autofill: true, passwords: true, sync: true, sugg: true,
-    devmode: false, fade: true, autozen: true, clearCookies: false, bookmarksBar: false,
-    askDownload: false, restoreSession: true, unlockFill: true, paymentMethods: true,
-    preferPasskeys: true, noHttpFill: true,
-    filterEasyList: true, filterEasyPrivacy: true, filterPeterLowe: true,
-    filterBadware: true, filterAnnoyances: false, filterRegional: false,
-  });
+  const [flags, setFlags] = useState(() => createSettingsFlags(bootProfile?.flags));
   const toggle = useCallback((k) => {
-    emitEngineCommand("settings.toggle", { key: k });
-    setFlags((f) => ({ ...f, [k]: !f[k] }));
+    setFlags((f) => {
+      const next = toggleSettingsFlag(f, k);
+      emitEngineCommand("settings.toggle", { key: k, value: next.value, changed: next.changed, reason: next.reason });
+      return next.flags;
+    });
   }, []);
 
   const sweep = useCallback((clr = "ac") => {
@@ -1897,31 +2154,12 @@ export default function Nova() {
     });
   }, []);
 
-  // real back/forward: a history stack of full (tab, view, url, title) snapshots
-  const tabsRef = useRef(TABS0);
-  const [hist, setHist] = useState({ stack: [{ t: 2, v: "newtab", url: TABS0[1].url, title: TABS0[1].title }], i: 0 });
+  // Browser history is per tab; shell surface switches are kept out of it.
+  const tabsRef = useRef(bootTabs);
+  const [tabHistories, setTabHistories] = useState(() => bootProfile?.tabHistories || tabHistoriesFor(bootTabs));
   const record = useCallback((t, v, url, title) => {
-    setHist((h) => {
-      const stack = h.stack.slice(0, h.i + 1);
-      const last = stack[stack.length - 1];
-      if (last && last.t === t && last.v === v && last.url === url) return h;
-      stack.push({ t, v, url, title });
-      return { stack, i: stack.length - 1 };
-    });
+    setTabHistories((h) => recordTabHistory(h, t, url, title));
   }, []);
-  const canBack = hist.i > 0, canFwd = hist.i < hist.stack.length - 1;
-  const goHist = useCallback((dir) => {
-    emitEngineCommand("navigation.history", { direction: dir });
-    setHist((h) => {
-      const i = Math.min(Math.max(h.i + dir, 0), h.stack.length - 1);
-      if (i === h.i) return h;
-      const e = h.stack[i];
-      setActive(e.t); setView(e.v);
-      if (e.url) setTabs((ts) => ts.map((x) => (x.id === e.t ? { ...x, url: e.url, title: e.title } : x)));
-      return { ...h, i };
-    });
-    sweep();
-  }, [sweep]);
 
   // zen onboarding hint
   const [zenHint, setZenHint] = useState(false);
@@ -1938,12 +2176,57 @@ export default function Nova() {
   const [sweepClr, setSweepClr] = useState("ac");       // semantic loading sweep
   const [autoHide, setAutoHide] = useState(false);      // auto-zen on scroll
   const zenTimerRef = useRef(null);
+  useEffect(() => { setViewportReady(true); }, []);
+  useEffect(() => {
+    const onData = (event) => setShellData(event.detail || null);
+    window.addEventListener(SHELL_DATA_EVENT, onData);
+    if (window.__TURING_SHELL_DATA__) setShellData(window.__TURING_SHELL_DATA__);
+    return () => window.removeEventListener(SHELL_DATA_EVENT, onData);
+  }, []);
   useEffect(() => { if (!zen) clearTimeout(zenTimerRef.current); }, [zen]);
   const hideBar = zen || autoHide;
 
   const tab = tabs.find((t) => t.id === active) || tabs[0];
   tabsRef.current = tabs;
   const isNT = tab.url === "nova://newtab" && view === "newtab";
+  const activeLoadEvent = useCallback((action, targetTab, detail = {}) => {
+    if (!targetTab) return;
+    const command = buildBrowserLoadCommand(action, { tab: targetTab, detail });
+    emitEngineCommand(command.commandType, command.payload);
+    if (action === "finish" || action === "fail") {
+      setTabs((items) => applyBrowserLoadAction(items, targetTab.id, action, {
+        loadMs: detail.durationMs,
+        errorCode: detail.errorCode,
+      }));
+      setLoading(false);
+    }
+  }, []);
+  const activeLoadRef = useRef(active);
+  useEffect(() => {
+    const previousId = activeLoadRef.current;
+    if (previousId === active) return;
+    const previous = tabsRef.current.find((item) => item.id === previousId);
+    const current = tabsRef.current.find((item) => item.id === active);
+    if (previous && previous.url !== "nova://newtab") {
+      const command = buildBrowserLoadCommand("suspend", { tab: previous, detail: { lifecycle: "suspended", status: previous.status } });
+      emitEngineCommand(command.commandType, command.payload);
+    }
+    if (current && current.url !== "nova://newtab") {
+      const command = buildBrowserLoadCommand("resume", { tab: current, detail: { lifecycle: "attached", status: current.status } });
+      emitEngineCommand(command.commandType, command.payload);
+    }
+    activeLoadRef.current = active;
+  }, [active]);
+  useEffect(() => {
+    if (forcedWindowFrame) {
+      setMaximized(forcedWindowFrame === "maximized");
+      return undefined;
+    }
+    const syncWindowFrame = () => setMaximized(isWindowMaximizedLike());
+    syncWindowFrame();
+    window.addEventListener("resize", syncWindowFrame);
+    return () => window.removeEventListener("resize", syncWindowFrame);
+  }, [forcedWindowFrame]);
 
   // keyboard — developer shortcuts only fire in Developer mode
   const devRef = useRef(false);
@@ -1953,8 +2236,112 @@ export default function Nova() {
   const cmdRef = useRef(false);
   cmdRef.current = cmd;
   const selectRef = useRef(null);
+  const addRef = useRef(null), closeRef = useRef(null), reopenRef = useRef(null);
+  const reloadRef = useRef(null);
+  const openFindBridge = useCallback(() => setFindOpen(true), []);
+  const stressOpenRealTabs = useCallback((urls = [], options = {}) => {
+    const started = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const requested = Math.max(1, Math.min(1000, Math.floor(Number(options.count || urls.length || 1))));
+    const candidates = Array.isArray(urls) ? urls.slice(0, requested) : [];
+    const runId = "shell-real-tabs-" + uid();
+    const created = [];
+    const loads = [];
+    for (let index = 0; index < candidates.length; index += 1) {
+      const target = resolveBrowserLoadTarget(candidates[index]);
+      if (!target.href || target.internal || !target.stressEligible) continue;
+      const tab = createOpenedTab(uid(), target.href, {
+        browserHref: target.href,
+        browserOrigin: target.origin,
+        loadMode: target.mode,
+        actualNetwork: target.actualNetwork,
+        status: "loading",
+        lastNavigationKind: "stress",
+        title: `${target.origin} - stress ${index + 1}`,
+        stressRunId: runId,
+      });
+      created.push(tab);
+      loads.push({
+        id: tab.id,
+        href: target.href,
+        origin: target.origin,
+        mode: target.mode,
+        actual_network: target.actualNetwork,
+        lifecycle: index === candidates.length - 1 ? "attached" : "suspended",
+        status: tab.status,
+      });
+    }
+    const commandMode = options.individualCommands ? "individual" : "bulk";
+    if (commandMode === "individual") {
+      for (let index = 0; index < created.length; index += 1) {
+        const tab = created[index];
+        emitEngineCommand("tabs.create", {
+          id: tab.id,
+          url: tab.browserHref,
+          title: tab.title,
+          source: "shell-real-tab-stress",
+        });
+        emitEngineCommand("browser.load.start", loads[index]);
+      }
+    } else if (created.length) {
+      emitEngineCommand("tabs.bulk-create", {
+        source: "shell-real-tab-stress",
+        run_id: runId,
+        count: created.length,
+        tabs: created.map((item) => ({
+          id: item.id,
+          url: item.browserHref,
+          title: item.title,
+        })),
+      });
+      emitEngineCommand("browser.load.batch-start", {
+        source: "shell-real-tab-stress",
+        run_id: runId,
+        count: created.length,
+        loads,
+      });
+    }
+    if (created.length) {
+      setTabs((items) => options.replaceExisting ? created : [...items, ...created]);
+      setTabHistories((histories) => {
+        const next = options.replaceExisting ? {} : { ...histories };
+        for (const tab of created) next[tab.id] = { stack: [{ url: tab.url, title: tab.title }], i: 0 };
+        return next;
+      });
+      const activeTab = created[created.length - 1];
+      setActive(activeTab.id);
+      setView("newtab");
+      setCmd(false);
+    }
+    const durationMs = Number(((typeof performance !== "undefined" ? performance.now() : Date.now()) - started).toFixed(3));
+    window.__TURING_OBSERVABILITY__?.recordFeatureTiming?.("shell.real-tabs.open", durationMs, { category: "performance" });
+    document.documentElement.dataset.turingStressRealTabs = String(created.length);
+    return {
+      runId,
+      requested,
+      created: created.length,
+      actualNetwork: created.filter((item) => item.actualNetwork).length,
+      simulated: created.filter((item) => item.loadMode === "simulated").length,
+      durationMs,
+      replaceExisting: Boolean(options.replaceExisting),
+      commandMode,
+      tabCommands: created.length,
+      loadStartCommands: loads.length,
+    };
+  }, [emitEngineCommand, setActive, setCmd, setTabs, setTabHistories, setView]);
+  useEffect(() => {
+    const actions = {
+      openFind: openFindBridge,
+      stressOpenRealTabs,
+      openTabsBulk: stressOpenRealTabs,
+    };
+    window.__TURING_UI_ACTIONS__ = actions;
+    return () => {
+      if (window.__TURING_UI_ACTIONS__ === actions) delete window.__TURING_UI_ACTIONS__;
+    };
+  }, [openFindBridge, stressOpenRealTabs]);
   useEffect(() => {
     const on = (e) => {
+      document.documentElement.dataset.turingLastAppKey = e.code || e.key || "";
       const k = e.key.toLowerCase();
       const mod = e.metaKey || e.ctrlKey;
       const typing = /^(input|textarea)$/i.test(e.target.tagName || "");
@@ -1989,6 +2376,7 @@ export default function Nova() {
       }
       else if (mod && k === "t") { e.preventDefault(); (e.shiftKey ? reopenRef.current : addRef.current)(); }
       else if (mod && k === "w") { e.preventDefault(); closeRef.current(activeRef.current); }
+      else if (mod && !e.shiftKey && k === "r") { e.preventDefault(); reloadRef.current && reloadRef.current(); }
       else if (mod && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         const t = tabsRef.current[+e.key - 1];
@@ -2001,7 +2389,7 @@ export default function Nova() {
       else if (devRef.current && mod && e.altKey && e.code === "KeyS") { e.preventDefault(); setDock(true); setDockTab("sources"); }
       else if (mod && e.key === ".") { e.preventDefault(); setPresent((v) => !v); return; }
       else if (mod && e.code === "Slash") { e.preventDefault(); setShortcuts((v) => !v); }
-      else if (mod && e.shiftKey && e.code === "KeyB") { e.preventDefault(); setBkbar((v) => !v); }
+      else if (mod && e.shiftKey && e.code === "KeyB") { e.preventDefault(); toggle("bookmarksBar"); }
       else if (mod && e.key === ",") { e.preventDefault(); goRef.current("settings"); }
       else if (mod && k === "e") { e.preventDefault(); aiRef.current(); }
       else if (mod && !e.shiftKey && k === "d") { e.preventDefault(); markRef.current(); }
@@ -2021,7 +2409,7 @@ export default function Nova() {
       else if (mod && e.shiftKey && e.code === "KeyM") { e.preventDefault(); setTaskm(true); }
       else if (mod && e.shiftKey && e.code === "Digit4") { e.preventDefault(); setCapture(true); }
       else if (mod && e.altKey && e.code === "KeyF") { e.preventDefault(); setFocusOpen(true); }
-      else if (mod && e.code === "KeyF" && !e.shiftKey && !e.altKey) { e.preventDefault(); setFindOpen(true); }
+      else if (mod && e.code === "KeyF" && !e.shiftKey && !e.altKey) { e.preventDefault(); document.documentElement.dataset.turingLastShortcut = "find"; (window.__TURING_UI_ACTIONS__?.openFind || openFindBridge)(); }
       else if (mod && e.altKey && e.code === "KeyL") { e.preventDefault(); setHints(true); }
       else if (mod && e.altKey && e.code === "KeyA") { e.preventDefault(); setTabSearch(true); }
       else if (mod && e.shiftKey && e.code === "Backslash") { e.preventDefault(); swapRef.current(); }
@@ -2047,17 +2435,23 @@ export default function Nova() {
     window.addEventListener("keydown", on);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
-    return () => { window.removeEventListener("keydown", on); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
+    document.documentElement.dataset.turingKeyboardReady = "1";
+    return () => { window.removeEventListener("keydown", on); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); delete document.documentElement.dataset.turingKeyboardReady; };
   }, []);
 
   useEffect(() => {
     if (!foRun) { setFoLeft(foMins * 60); return; }
     const t = setInterval(() => setFoLeft((v) => {
-      if (v <= 1) { setFoRun(false); return foMins * 60; }
-      return v - 1;
+      const next = tickFocusSession({ minutes: foMins, leftSeconds: v, totalSeconds: foMins * 60 }, 1);
+      if (next.completed) {
+        setFoRun(false);
+        const command = buildFocusCommand("complete", { minutes: foMins, leftSeconds: 0, goal: foGoal, blockedSites: DEFAULT_FOCUS_BLOCKED_SITES });
+        emitEngineCommand(command.commandType, command.payload);
+      }
+      return next.leftSeconds;
     }), 1000);
     return () => clearInterval(t);
-  }, [foRun, foMins]);
+  }, [foRun, foMins, foGoal]);
 
   // keep the active chip scrolled into view
   useEffect(() => {
@@ -2071,13 +2465,15 @@ export default function Nova() {
   useEffect(() => { if (!flags.devmode) setDock(false); }, [flags.devmode]);
 
   const go = useCallback((v, sec) => {
-    emitEngineCommand("shell.view.open", { view: v, section: sec || null });
-    setView(v);
-    if (sec) { if (v === "agents") setAgentSec(sec); else setSetSec(sec); }
+    const next = applyShellViewState({ view, settingsSection: setSec, agentSection: agentSec }, v, sec);
+    emitEngineCommand(next.command.type, next.command.payload);
+    setView(next.view);
+    setSetSec(next.settingsSection);
+    setAgentSec(next.agentSection);
     setPop(null); setCmd(false);
     const t = tabsRef.current.find((x) => x.id === active) || tabsRef.current[0];
-    record(active, v, t.url, t.title);
-  }, [record, active]);
+    record(active, next.view, t.url, t.title);
+  }, [record, active, agentSec, setSec, view]);
 
   // lightweight feedback toasts
   const [notice, setNotice] = useState(null);
@@ -2085,15 +2481,18 @@ export default function Nova() {
   const note = useCallback((m, actions) => { setNotice({ msg: m, actions }); clearTimeout(noteT.current); noteT.current = setTimeout(() => setNotice(null), actions ? 5000 : 2200); }, []);
 
   const runSchedule = useCallback((x) => {
-    setAgentLog((v) => [{ id: Date.now(), t: "just now", agent: x.name, verb: "Dry ran",
-      target: x.task.toLowerCase(), site: "turing://agent", status: "dryrun", diff: [],
-      detail: "Ran without touching anything so you can see what it would do. Approve it to let it act." }, ...v]);
-    setApprovals((v) => v.some((a) => a.agent === x.name) ? v
-      : [{ id: Date.now() + 1, agent: x.name, verb: "Apply", target: "the result of " + x.name.toLowerCase(),
-          site: "turing://agent", cap: "post", detail: x.task + " — the dry run finished cleanly.",
-          diff: [["Pending changes", "0", "1"]] }, ...v]);
+    const ran = runAgentScheduleState({
+      schedules: sched,
+      approvals,
+      log: agentLog,
+      schedule: x,
+    });
+    emitEngineCommand(ran.command.commandType, ran.command.payload);
+    setSched(ran.schedules);
+    setAgentLog(ran.log);
+    setApprovals(ran.approvals);
     note("Dry run finished · " + x.name, [{ label: "Review", fn: () => setPop("approve") }]);
-  }, [note]);
+  }, [approvals, agentLog, note, sched]);
 
 
   const activeRef = useRef(active);
@@ -2153,20 +2552,7 @@ export default function Nova() {
         if (!started) return;
         chipEl.dataset.dragged = "1";
         setTimeout(() => { delete chipEl.dataset.dragged; }, 0);
-        setTabs((ts) => {
-          const block = ts.filter((x) => x.group === gid);
-          if (!block.length) return ts;
-          let arr = ts.filter((x) => x.group !== gid);
-          let at = arr.length;
-          if (!atEnd && anchorId != null) {
-            if (typeof anchorId === "number") { const i = arr.findIndex((x) => x.id === anchorId); if (i > -1) at = i; }
-            else { const g2 = String(anchorId).slice(2); const i = arr.findIndex((x) => x.group === g2); if (i > -1) at = i; }
-          }
-          const pinnedCount = arr.filter((x) => x.pin).length;
-          if (at < pinnedCount) at = pinnedCount;
-          arr.splice(at, 0, ...block);
-          return arr;
-        });
+        setTabs((ts) => applySidebarGroupMove(ts, gid, { anchorId, atEnd }));
         noteRef2.current && noteRef2.current("Moved “" + (groupsRef.current[gid]?.name || "group") + "”");
       },
     });
@@ -2175,21 +2561,12 @@ export default function Nova() {
 
   const dropRow = (id, act) => {
     setTabs((ts) => {
-      const me = ts.find((x) => x.id === id); if (!me) return ts;
-      let arr = ts.filter((x) => x.id !== id);
-      if (act.join) {
+      const next = applySidebarRowDrop(ts, id, act);
+      if (next !== ts && act.join) {
         const gid = act.join;
-        const last = arr.map((x) => x.group).lastIndexOf(gid);
-        arr.splice(last + 1, 0, { ...me, group: gid });
         noteRef2.current && noteRef2.current("Filed into “" + (groupsRef.current[gid]?.name || "group") + "”");
-      } else if (act.before != null) {
-        const i = arr.findIndex((x) => x.id === act.before);
-        const tg = i > -1 ? arr[i].group : undefined;
-        arr.splice(i < 0 ? arr.length : i, 0, { ...me, group: tg });
-      } else {
-        arr.push({ ...me, group: undefined });
       }
-      return arr;
+      return next;
     });
   };
   // a11y: any visible .pop containing .mitem becomes a keyboard menu
@@ -2228,25 +2605,32 @@ export default function Nova() {
     setCtx({ id: t.id, x: (e.clientX - nr.left) / s, y: (e.clientY - nr.top) / s });
   };
   const [splitId, setSplitId] = useState(null);  // secondary pane tab id
-  const [splitRatio, setSplitRatio] = useState(0.5);  // left pane width fraction
+  const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT_RATIO);  // left pane width fraction
   const splitIdRef = useRef(null); splitIdRef.current = splitId;
-  const splitRatioRef = useRef(0.5); splitRatioRef.current = splitRatio;
+  const splitRatioRef = useRef(DEFAULT_SPLIT_RATIO); splitRatioRef.current = splitRatio;
   const [agentOn, setAgentOn] = useState({ ids: [], wait: false });  // tabs an agent is touching right now
-  const [layouts, setLayouts] = useState({});  // {spaceId: [{name,left,right,ratio,ld,rd}]}
+  const [layouts, setLayouts] = useState(() => bootProfile?.layouts || {});  // {spaceId: [{name,left,right,ratio,ld,rd}]}
   const layoutsRef = useRef({}); layoutsRef.current = layouts;
-  useEffect(() => { if (splitId != null && (splitId === active || !tabs.some((t) => t.id === splitId))) setSplitId(null); }, [tabs, active, splitId]);
+  useEffect(() => {
+    const nextSplitId = sanitizeSplitId(splitId, active, tabs);
+    if (nextSplitId !== splitId) setSplitId(nextSplitId);
+  }, [tabs, active, splitId]);
   const [readerIds, setReaderIds] = useState({});// per-tab reader mode
-  const [zoomMap, setZoomMap] = useState({});    // per-domain zoom
+  const [zoomMap, setZoomMap] = useState(() => bootProfile?.zoomMap || {});    // per-domain zoom
+  const zoomMapRef = useRef({}); zoomMapRef.current = zoomMap;
   const dirtyRef = useRef({});                   // per-tab unsaved typing
   const [confirmClose, setConfirmClose] = useState(false);
   const [lastSession, setLastSession] = useState(null); // for recovery banner
   const [textScale, setTextScale] = useState(1);
-  const [theme, setTheme] = useState("light");
-  const [themeId, setThemeId] = useState("turing-light");
+  const [theme, setTheme] = useState(() => bootProfile?.theme || "light");
+  const [themeId, setThemeId] = useState(() => bootProfile?.themeId || "turing-light");
   const [customVars, setCustomVars] = useState({});
   const [fontSans, setFontSans] = useState(FONTS_SANS[0][1]);
   const [fontMono, setFontMono] = useState(FONTS_MONO[0][1]);
-  const [density, setDensity] = useState("cozy");
+  const [density, setDensity] = useState(() => bootProfile?.density || "cozy");
+  // Chrome layout: "normal" puts the address bar on its own row under the tabs
+  // (default); "minimal" folds the address into the active tab chip.
+  const [chromeLayout, setChromeLayout] = useState(() => bootProfile?.chromeLayout || "normal");
   const [radius, setRadius] = useState("soft");
   const applyPreset = useCallback((id) => {
     const t = THEMES.find((x) => x.id === id); if (!t) return;
@@ -2262,23 +2646,23 @@ export default function Nova() {
     setTheme((t) => { const n = t === "dark" ? "light" : "dark"; note(n === "light" ? "Light theme" : "Dark theme"); return n; });
     setCmd(false);
   }, [note]);
-  const [marks, setMarks] = useState(BOOKMARKS);
-  const [groups, setGroups] = useState(GROUPS0);      // id → {name,color,collapsed}
+  const [marks, setMarks] = useState(() => (bootProfile ? bootProfile.bookmarks : BOOKMARKS));
+  const [groups, setGroups] = useState(() => bootProfile?.groups || GROUPS0);      // id → {name,color,collapsed}
 
   // reading list
   const saveForLater = useCallback((tabId) => {
     const t = tabsRef.current.find((x) => x.id === (tabId || activeRef.current));
     if (!t || t.url === "nova://newtab") { note("Nothing to save here"); return; }
-    setReading((v) => v.some((r) => r.url === t.url) ? v
-      : [{ id: Date.now(), title: t.label || t.title || t.url, url: t.url, mins: 3 + (hashStr(t.url) % 12), read: false }, ...v]);
+    setReading((v) => saveReadingItem(v, t, Date.now()).reading);
     note("Saved to reading list", [{ label: "Open list", fn: () => setSide("reading") }]);
     setCtx(null); setCmd(false);
   }, [note]);
-  const [ai, setAi] = useState(false);                 // Ask Turing panel
+  const [ai, setAi] = useState(false);                 // Ask Nova panel
   const [aiMsgs, setAiMsgs] = useState([]);
-  const [aiThreads, setAiThreads] = useState([]);      // saved Ask Turing conversations
+  const [aiThreads, setAiThreads] = useState([]);      // saved Ask Nova conversations
   const [selPill, setSelPill] = useState(null);        // highlight-to-ask {x,y,text}
   const [boosts, setBoosts] = useState({});              // domain → true
+  const boostsRef = useRef({}); boostsRef.current = boosts;
   const boostSite = useCallback(() => {
     const t = tabsRef.current.find((x) => x.id === activeRef.current);
     if (!t || t.url === "nova://newtab") { note("Open a site to boost it"); return; }
@@ -2289,15 +2673,15 @@ export default function Nova() {
   const GCOLORS = ["#2e8dff", "#c792ea", "#7ee2a8", "#ffb86b", "#f472b6"];
 
   // ---- Spaces (Arc): each space owns its tabs, groups, and tint ----
-  const [spaces, setSpaces] = useState([
+  const [spaces, setSpaces] = useState(() => bootProfile?.spaces?.length ? bootProfile.spaces : [
     { id: "work", name: "Work", tint: "#2e8dff" },
     { id: "personal", name: "Personal", tint: "#f472b6" },
   ]);
-  const [spaceId, setSpaceId] = useState("work");
+  const [spaceId, setSpaceId] = useState(() => bootProfile?.spaceId || "work");
   const spaceStore = useRef({
     personal: {
       tabs: [
-        { id: 71, title: "Turing — New Tab", url: "nova://newtab", secure: true, heat: 0 },
+        { id: 71, title: "Nova — New Tab", url: "nova://newtab", secure: true, heat: 0 },
         { id: 72, title: "lofi beats to relax to — YouTube", url: "youtube.com/watch?v=jfKfPfyJRdk", secure: true, heat: 0, audio: "muted", group: "wg1" },
         { id: 73, title: "Trail maps — North Georgia", url: "alltrails.com/georgia", secure: true, heat: 1, group: "wg1" },
       ], active: 72, groups: { wg1: { name: "Weekend", color: "#f472b6", collapsed: false } },
@@ -2306,9 +2690,9 @@ export default function Nova() {
   const switchSpace = useCallback((id) => {
     if (id === spaceId) return;
     spaceStore.current[spaceId] = { tabs: tabsRef.current, active: activeRef.current, groups, split: splitIdRef.current, ratio: splitRatioRef.current };
-    const s = spaceStore.current[id] || { tabs: [{ id: Date.now(), title: "Turing — New Tab", url: "nova://newtab", secure: true, heat: 0 }], active: null, groups: {} };
+    const s = spaceStore.current[id] || { tabs: [{ id: Date.now(), title: "Nova — New Tab", url: "nova://newtab", secure: true, heat: 0 }], active: null, groups: {} };
     setTabs(s.tabs); setActive(s.active || s.tabs[0].id); setGroups(s.groups || {});
-    setSpaceId(id); setView("newtab"); setSplitId(s.split ?? null); setSplitRatio(s.ratio ?? 0.5); setPop(null); sweep();
+    setSpaceId(id); setView("newtab"); setSplitId(s.split ?? null); setSplitRatio(s.ratio ?? DEFAULT_SPLIT_RATIO); setPop(null); sweep();
     note("Space · " + (spaces.find((x) => x.id === id)?.name || id));
   }, [spaceId, groups, spaces, note, sweep]);
   const addSpace = useCallback(() => {
@@ -2327,7 +2711,36 @@ export default function Nova() {
 
 
   // ---- Profiles (Chrome): cosmetic separation, honest copy ----
-  const [profile, setProfile] = useState("Byron");
+  const [profile, setProfile] = useState(() => bootProfile?.profileName || "Byron");
+  const profileSaveTimer = useRef(null);
+  useEffect(() => {
+    clearTimeout(profileSaveTimer.current);
+    profileSaveTimer.current = setTimeout(() => {
+      saveProfileSessionSnapshot(browserProfileStorage(), {
+        tabs,
+        activeTabId: active,
+        tabHistories,
+        flags,
+        shieldSites,
+        sitePerms,
+        zoomMap,
+        bookmarks: marks,
+        reading,
+        notesBySpace,
+        layouts,
+        groups,
+        spaces,
+        spaceId,
+        profileName: profile,
+        theme,
+        themeId,
+        density,
+        tabPosition: tabPos,
+        chromeLayout,
+      });
+    }, 250);
+    return () => clearTimeout(profileSaveTimer.current);
+  }, [active, chromeLayout, density, flags, groups, layouts, marks, notesBySpace, profile, reading, shieldSites, sitePerms, spaceId, spaces, tabHistories, tabPos, tabs, theme, themeId, zoomMap]);
 
   // ---- Translate (Chrome): per-tab mock state ----
   const [translated, setTranslated] = useState({});
@@ -2339,47 +2752,29 @@ export default function Nova() {
 
   // ---- Per-site permissions (Chrome) ----
   const [perms, setPerms] = useState({});
-  const setPerm = useCallback((dom, kind, v) => setPerms((p) => ({ ...p, [dom]: { ...(p[dom] || {}), [kind]: v } })), []);
+  const permsRef = useRef({}); permsRef.current = perms;
+  const setPerm = useCallback((dom, kind, v) => setPerms((p) => setSitePermissionState(p, dom, kind, v)), []);
   const [little, setLittle] = useState(null);
   const [inspector, setInspector] = useState(false);
   const [share, setShare] = useState(false);
 
   const groupTab = useCallback((tabId) => {
-    const t = tabsRef.current.find((x) => x.id === tabId);
-    if (!t) return;
-    const gid = "g" + Date.now();
-    const name = t.url.split(".")[0].split("/")[0].replace("www", "") || "Group";
-    setGroups((g) => ({ ...g, [gid]: { name: name[0].toUpperCase() + name.slice(1), color: GCOLORS[Object.keys(g).length % GCOLORS.length], collapsed: false } }));
-    setTabs((ts) => ts.map((x) => (x.id === tabId ? { ...x, group: gid } : x)));
+    const next = createGroupForTabState(tabsRef.current, groupsRef.current, tabId, "g" + Date.now(), GCOLORS);
+    if (!next) return;
+    setGroups(next.groups);
+    setTabs(next.tabs);
     setCtx(null); note("Grouped — right-click others to add");
   }, [note]);
 
   const organizeTabs = useCallback(() => {
     const prev = { tabs: tabsRef.current, groups };
-    const RULES = [
-      ["Build", "#2e8dff", /(linear|github|v0|vercel|localhost)/],
-      ["Money", "#7ee2a8", /(mercury|stripe|quickbooks)/],
-      ["Media", "#ffb86b", /(youtube|spotify|vimeo)/],
-    ];
-    const g = {}; let made = 0;
-    const ids = {};
-    RULES.forEach(([name, color, re], i) => { ids[i] = "org" + i; });
-    const nt = tabsRef.current.map((t) => {
-      const ri = RULES.findIndex(([, , re]) => re.test(t.url));
-      if (ri === -1) return { ...t, group: undefined };
-      if (!g[ids[ri]]) { g[ids[ri]] = { name: RULES[ri][0], color: RULES[ri][1], collapsed: false }; made++; }
-      return { ...t, group: ids[ri] };
-    });
-    // groups need ≥2 members to be worth it
-    Object.keys(g).forEach((gid) => { if (nt.filter((t) => t.group === gid).length < 2) { delete g[gid]; nt.forEach((t) => { if (t.group === gid) t.group = undefined; }); made--; } });
-    // pinned-first + group-adjacent ordering
-    const order = [...nt.filter((t) => t.pin), ...Object.keys(g).flatMap((gid) => nt.filter((t) => !t.pin && t.group === gid)), ...nt.filter((t) => !t.pin && !t.group)];
-    setTabs(order); setGroups(g); setCmd(false);
-    note(made > 0 ? `Organized into ${made} group${made === 1 ? "" : "s"}` : "Nothing to organize yet",
-      made > 0 ? [{ label: "Undo", fn: () => { setTabs(prev.tabs); setGroups(prev.groups); setNotice(null); } }] : undefined);
+    const next = organizeTabsState(tabsRef.current);
+    setTabs(next.tabs); setGroups(next.groups); setCmd(false);
+    note(next.made > 0 ? `Organized into ${next.made} group${next.made === 1 ? "" : "s"}` : "Nothing to organize yet",
+      next.made > 0 ? [{ label: "Undo", fn: () => { setTabs(prev.tabs); setGroups(prev.groups); setNotice(null); } }] : undefined);
   }, [groups, note]);
 
-  const askTuring = useCallback((seedText) => {
+  const askNova = useCallback((seedText) => {
     setAi(true); setCmd(false); setSelPill(null);
     if (seedText) {
       setAiMsgs((m) => [...m,
@@ -2392,56 +2787,120 @@ export default function Nova() {
     const t = tabsRef.current.find((x) => x.id === activeRef.current);
     if (!t || t.url === "nova://newtab") { note("Nothing to bookmark here"); return; }
     setMarks((ms) => {
-      if (ms.some((m) => m.u === t.url)) { note("Bookmark removed"); return ms.filter((m) => m.u !== t.url); }
-      note("Bookmarked — ⌘⇧B shows the bar");
-      const s = site((t.label || t.title)[0].toUpperCase());
-      return [...ms, { ...s, name: (t.label || t.title).split(/[–—·|]/)[0].trim().slice(0, 18), u: t.url }];
+      const next = toggleBookmarkState(ms, t, site);
+      note(next.action === "removed" ? "Bookmark removed" : "Bookmarked — ⌘⇧B shows the bar");
+      return next.bookmarks;
     });
   }, [note]);
-  const pinOrder = (ts) => [...ts.filter((t) => t.pin), ...ts.filter((t) => !t.pin)];
-  const togglePin = (id) => setTabs((ts) => pinOrder(ts.map((t) => (t.id === id ? { ...t, pin: !t.pin } : t))));
+  const togglePin = (id) => setTabs((ts) => togglePinTabState(ts, id));
 
   // ---- tab drag engine: pointer-based, FLIP-animated, group-aware, space-droppable ----
   const [dragId, setDragId] = useState(null);
   const stripRef = useRef(null);
-  const [visBudget, setVisBudget] = useState(99);
+  const [visBudget, setVisBudget] = useState(MAX_VISIBLE_TAB_CHIPS);
   const [kinG, setKinG] = useState(null);
   const groupsRef = useRef(groups); groupsRef.current = groups;
   useEffect(() => {
     const el = stripRef.current; if (!el) return;
-    const calc = () => setVisBudget(Math.max(3, Math.floor((el.clientWidth - 84) / 56)));
+    const calc = () => setVisBudget(visibleTabBudgetForWidth(el.clientWidth, MAX_VISIBLE_TAB_CHIPS));
     calc();
     const ro = new ResizeObserver(calc); ro.observe(el);
     return () => ro.disconnect();
   }, [tabPos]);
   // visible set: cost-aware walk (collapsed group ≈ one small segment), active always visible
-  const { visTabs, hidTabs } = useMemo(() => {
-    let cost = 0; const vis = [];
-    let i = 0;
-    while (i < tabs.length) {
-      const t = tabs[i];
-      const g = t.group && groups[t.group];
-      if (g && g.collapsed) {
-        const run = [];
-        while (i < tabs.length && tabs[i].group === t.group) { run.push(tabs[i]); i++; }
-        if (cost + 1 <= visBudget) { vis.push(...run); cost += 1; }
-        continue;
-      }
-      if (cost + 1 <= visBudget) { vis.push(t); cost += 1; }
-      i++;
+  const { visTabs, hidTabs } = useMemo(() => computeVisibleTabs(tabs, groups, active, visBudget), [tabs, visBudget, active, groups]);
+  const browserSession = useMemo(() => buildBrowserSessionView({ tabs, activeTabId: active, maxActiveLoads: 3 }), [tabs, active]);
+  const activeBrowserSurface = useMemo(() => (
+    browserSession.rows.find((row) => row.active && row.href && row.actualNetwork) || null
+  ), [browserSession.rows]);
+  const [surfaceRectTick, setSurfaceRectTick] = useState(0);
+  useLayoutEffect(() => {
+    if (typeof window === "undefined") return;
+    window.__TURING_RUNTIME__?.markShellReady?.({
+      tabCount: tabs.length,
+      visibleTabCount: visTabs.length,
+    });
+    const root = document.querySelector(".stage.nova");
+    if (root) {
+      root.dataset.browserAttachedLoads = String(browserSession.activeLoads);
+      root.dataset.browserSuspendedTabs = String(browserSession.suspendedTabs);
+      root.dataset.browserNetworkTabs = String(browserSession.actualNetworkTabs);
     }
-    if (vis.length === tabs.length) return { visTabs: tabs, hidTabs: [] };
-    if (!vis.some((t) => t.id === active)) {
-      const at = tabs.find((t) => t.id === active);
-      if (at) { const drop = [...vis].reverse().find((v) => !(v.group && groups[v.group]?.collapsed)); if (drop) vis.splice(vis.indexOf(drop), 1); vis.push(at); }
-    }
-    const visIds = new Set(vis.map((t) => t.id));
-    return { visTabs: vis, hidTabs: tabs.filter((t) => !visIds.has(t.id)) };
-  }, [tabs, visBudget, active, groups]);
+  }, [tabs.length, visTabs.length, browserSession.activeLoads, browserSession.suspendedTabs, browserSession.actualNetworkTabs]);
+  useLayoutEffect(() => {
+    if (!activeBrowserSurface || typeof window === "undefined") return undefined;
+    const viewEl = document.querySelector(".nova .view");
+    if (!viewEl || typeof ResizeObserver === "undefined") return undefined;
+    let frame = 0;
+    const schedule = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        setSurfaceRectTick((value) => (value + 1) % 100000);
+      });
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(viewEl);
+    window.addEventListener("resize", schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("resize", schedule);
+    };
+  }, [activeBrowserSurface?.id]);
+  useEffect(() => {
+    if (!activeBrowserSurface) return;
+    const target = {
+      href: activeBrowserSurface.href,
+      origin: activeBrowserSurface.origin,
+      mode: activeBrowserSurface.mode,
+      actualNetwork: activeBrowserSurface.actualNetwork,
+      internal: false,
+    };
+    const tabForSurface = { id: activeBrowserSurface.id, url: activeBrowserSurface.href };
+    const emitAttach = (reason) => {
+      const attach = buildBrowserSurfaceCommand("attach", {
+        tab: tabForSurface,
+        target,
+        detail: {
+          lifecycle: activeBrowserSurface.lifecycle,
+          reason,
+          rect: browserSurfaceRect(),
+        },
+      });
+      emitEngineCommand(attach.commandType, attach.payload);
+    };
+    emitAttach("active-tab");
+    const replayTimers = [240, 900].map((delay) => setTimeout(() => emitAttach("active-tab-startup-replay"), delay));
+    return () => replayTimers.forEach((timer) => clearTimeout(timer));
+  }, [activeBrowserSurface?.id, activeBrowserSurface?.href, activeBrowserSurface?.mode, activeBrowserSurface?.lifecycle, surfaceRectTick]);
+  useEffect(() => {
+    if (!activeBrowserSurface) return undefined;
+    const target = {
+      href: activeBrowserSurface.href,
+      origin: activeBrowserSurface.origin,
+      mode: activeBrowserSurface.mode,
+      actualNetwork: activeBrowserSurface.actualNetwork,
+      internal: false,
+    };
+    const tabForSurface = { id: activeBrowserSurface.id, url: activeBrowserSurface.href };
+    return () => {
+      const detach = buildBrowserSurfaceCommand("detach", {
+        tab: tabForSurface,
+        target,
+        detail: {
+          lifecycle: "detached",
+          reason: "active-tab-change",
+        },
+      });
+      emitEngineCommand(detach.commandType, detach.payload);
+    };
+  }, [activeBrowserSurface?.id]);
   const dragS = useRef(null);
   const flipPrev = useRef({});
   const proxyRef = useRef(null);
   const cueRef = useRef(null);
+  const tabPointerRef = useRef({ id: null, x: 0, y: 0, moved: false });
   const startTabDrag = useCallback((t) => (e) => {
     if (e.button !== 0 || renameId) return;
     if (e.target.closest(".xc,.aud,.rn")) return;
@@ -2450,13 +2909,7 @@ export default function Nova() {
       const st = dragS.current; if (!st) return;
       if (st.foldGid && groupsRef.current[st.foldGid]) {
         const gid = st.foldGid;
-        setTabs((ts) => {
-          const me = ts.find((x) => x.id === id); if (!me) return ts;
-          let arr = ts.filter((x) => x.id !== id);
-          const lastIdx = arr.map((x) => x.group).lastIndexOf(gid);
-          arr.splice(lastIdx + 1, 0, { ...me, group: gid });
-          return arr;
-        });
+        setTabs((ts) => applySidebarRowDrop(ts, id, { join: gid }));
         noteRef2.current && noteRef2.current("Filed into “" + (groupsRef.current[gid].name) + "”");
         return;
       }
@@ -2571,12 +3024,12 @@ export default function Nova() {
     const t = tabsRef.current.find((x) => x.id === id); if (!t) return;
     if (t.pin) { note("Pinned tabs stay in their project"); return; }
     const store = spaceStore.current;
-    if (!store[targetId]) store[targetId] = { tabs: [{ id: Date.now() + 1, title: "Turing — New Tab", url: "nova://newtab", secure: true, heat: 0 }], groups: {}, active: null };
+    if (!store[targetId]) store[targetId] = { tabs: [{ id: Date.now() + 1, title: "Nova — New Tab", url: "nova://newtab", secure: true, heat: 0 }], groups: {}, active: null };
     store[targetId].tabs = [...store[targetId].tabs, { ...t, group: undefined }];
     setTabs((ts) => {
       const n = ts.filter((x) => x.id !== id);
       if (n.length === 0) {
-        const fresh = { id: Date.now(), title: "Turing — New Tab", url: "nova://newtab", secure: true, heat: 0 };
+        const fresh = { id: Date.now(), title: "Nova — New Tab", url: "nova://newtab", secure: true, heat: 0 };
         setActive(fresh.id); setView("newtab"); return [fresh];
       }
       if (id === activeRef.current) { setActive(n[0].id); setView("newtab"); }
@@ -2601,115 +3054,218 @@ export default function Nova() {
       next[k] = r.left;
       const prev = flipPrev.current[k];
       if (prev != null && Math.abs(prev - r.left) > 1 && k !== "t" + dragId) {
-        el.getAnimations().forEach((a) => a.cancel());
-        el.animate([{ transform: `translateX(${prev - r.left}px)` }, { transform: "translateX(0)" }], { duration: 170, easing: EASE_OUT });
+        if (typeof el.getAnimations === "function" && typeof el.animate === "function") {
+          el.getAnimations().forEach((a) => a.cancel());
+          el.animate([{ transform: `translateX(${prev - r.left}px)` }, { transform: "translateX(0)" }], { duration: 170, easing: EASE_OUT });
+        }
       }
     });
     flipPrev.current = next;
   }, [orderSig, dragId]); // eslint-disable-line
 
-  // ---- animated close: guards first, then collapse, then remove ----
-  const [closingIds, setClosingIds] = useState(() => new Set());
-  const performClose = useCallback((id) => {
-    setTabs((ts) => {
-      const idx = ts.findIndex((t) => t.id === id);
-      if (idx === -1) return ts;
-      closedRef.current.push(ts[idx]);
-      if (closedRef.current.length > 20) closedRef.current.shift();
-      delete scrollMem.current[id];
-      // eslint-disable-next-line no-empty
+  const {
+    addTab,
+    agentOpen,
+    closeAllTabs,
+    closeTab,
+    closingIds,
+    duplicateTab,
+    openInNew,
+    reopenAt,
+    reopenTab,
+  } = useTabLifecycleController({
+    activeRef,
+    closeRef,
+    closedRef,
+    createId: uid,
+    dirtyRef,
+    emitEngineCommand,
+    newTabTitle: "Nova — New Tab",
+    note,
+    record,
+    scrollMem,
+    setActive,
+    setCmd,
+    setConfirmClose,
+    setCtx,
+    setLastSession,
+    setNotice,
+    setSplitId,
+    setTabs,
+    setTabHistories,
+    setView,
+    sweep,
+    tabsRef,
+  });
 
-      const n = ts.filter((t) => t.id !== id);
-      if (n.length === 0) {
-        const fresh = { id: Date.now(), title: "Turing — New Tab", url: "nova://newtab", secure: true, heat: 0 };
-        setActive(fresh.id); setView("newtab");
-        return [fresh];
-      }
-      if (id === activeRef.current) {
-        const nb = n[Math.min(idx, n.length - 1)];
-        setActive(nb.id); setView("newtab");
-      }
-      return n;
+  const openBackgroundTab = useCallback((url) => {
+    const loadPatch = buildNavigationLoadPatch({ kind: "open-background", url });
+    const tab = createOpenedTab(uid(), url, loadPatch);
+    const target = {
+      href: loadPatch.browserHref,
+      origin: loadPatch.browserOrigin,
+      mode: loadPatch.loadMode,
+      actualNetwork: loadPatch.actualNetwork,
+    };
+    const loadCommand = buildBrowserLoadCommand("start", {
+      tab,
+      target,
+      detail: { lifecycle: "suspended", status: "loading" },
     });
-  }, [note]);
+    emitEngineCommand("tabs.create", { id: tab.id, url: tab.browserHref || tab.url, source: "background" });
+    emitEngineCommand(loadCommand.commandType, loadCommand.payload);
+    setTabs((items) => [...items, tab]);
+    return true;
+  }, [emitEngineCommand, setTabs]);
 
-  const closeTab = useCallback((id, e) => {
-    if (e) e.stopPropagation();
-    const t = tabsRef.current.find((x) => x.id === id);
-    if (!t) return;
-    emitEngineCommand("tabs.close.request", { id, url: t.url });
-    if (t.pin) { note("Pinned — unpin to close"); return; }
-    if (dirtyRef.current[id]) {
-      note("You have unsaved typing here", [
-        { label: "Close anyway", fn: () => { dirtyRef.current[id] = false; setNotice(null); closeRef.current(id); } },
-        { label: "Keep", fn: () => setNotice(null) },
-      ]);
-      return;
-    }
-    setClosingIds((s) => new Set(s).add(id));
-    setTimeout(() => {
-      performClose(id);
-      setClosingIds((s) => { const n = new Set(s); n.delete(id); return n; });
-    }, 150);
-  }, [note, performClose]);
-
-  const reopenTab = useCallback(() => {
-    const t = closedRef.current.pop();
-    if (!t) { note("Nothing to reopen"); return; }
-    const id = Date.now();
-    const nt = { ...t, id };
-    setTabs((ts) => [...ts, nt]);
-    setActive(id); setView("newtab");
-    record(id, "newtab", nt.url, nt.title);
-    note(`Reopened “${(nt.label || nt.title).slice(0, 32)}”`);
-    sweep();
-  }, [record, sweep, note]);
-
-  const addTab = useCallback(() => {
-    const id = uid();
-    emitEngineCommand("tabs.create", { id, url: "nova://newtab" });
-    setTabs((ts) => [...ts, { id, title: "Turing — New Tab", url: "nova://newtab", secure: true, heat: 0 }]);
-    setActive(id); setView("newtab");
-    record(id, "newtab", "nova://newtab", "Turing — New Tab");
-  }, [record]);
-
-  const TRACKY = /(google\.com\/search|youtube|news\.|doubleclick)/;
-
-  const selectTab = useCallback((t) => {
-    emitEngineCommand("tabs.activate", { id: t.id, url: t.url });
-    if (t.group) setGroups((gs) => gs[t.group]?.collapsed ? { ...gs, [t.group]: { ...gs[t.group], collapsed: false } } : gs);
-    setActive(t.id); setView("newtab"); setAutoHide(false); setGlance(null);
-    setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, heat: 0 } : x)));
-    record(t.id, "newtab", t.url, t.title);
-    sweep(flags.adblock && TRACKY.test(t.url) ? "good" : "ac");
-  }, [sweep, record, flags.adblock]);
+  const {
+    activeTrail,
+    canBack,
+    canFwd,
+    goHist,
+    markLoading,
+    navigate,
+    reloadTab,
+    selectTab,
+  } = useNavigationController({
+    active,
+    activeRef,
+    adblock: flags.adblock,
+    httpsUpgrade: flags.https,
+    shieldSites,
+    emitEngineCommand,
+    note,
+    record,
+    setActive,
+    setAutoHide,
+    setCmd,
+    setGlance,
+    setGroups,
+    setTabHistories,
+    setTabs,
+    setView,
+    sweep,
+    tabHistories,
+    tabsRef,
+  });
   selectRef.current = selectTab;
-
-  const loadT = useRef({});
-  const markLoading = useCallback((id) => {
-    setTabs((ts) => ts.map((x) => x.id === id ? { ...x, status: "loading" } : x));
-    clearTimeout(loadT.current[id]);
-    loadT.current[id] = setTimeout(() => setTabs((ts) => ts.map((x) => x.id === id ? { ...x, status: undefined } : x)), 750);
-  }, []);
-  const navigate = useCallback((q) => {
-    const bang = applyBang(q);
-    if (bang) {
-      emitEngineCommand("navigation.navigate", { query: q, url: bang.url, kind: "bang" });
-      markLoading(active);
-      setTabs((ts) => ts.map((x) => (x.id === active ? { ...x, url: bang.url, title: bang.term + " — " + bang.name, heat: 0, status: "loading" } : x)));
-      setView("newtab"); setCmd(false); setAutoHide(false);
-      note("Searched " + bang.name + " directly");
-      return;
+  const hardReloadTab = useCallback((id = activeRef.current) => {
+    const t = tabsRef.current.find((x) => x.id === id);
+    if (!t || t.url === "nova://newtab" || t.url === PRIVATE_TAB_URL) { note("Open a site to hard reload"); setCmd(false); return; }
+    const target = resolveBrowserLoadTarget(t);
+    const attach = buildBrowserSurfaceCommand("attach", {
+      tab: t,
+      target,
+      detail: {
+        lifecycle: "attached",
+        status: "loading",
+        reason: "hard-reload",
+        forceReload: true,
+        rect: browserSurfaceRect(),
+      },
+    });
+    if (attach.payload.href && attach.payload.actual_network) {
+      emitEngineCommand(attach.commandType, attach.payload);
     }
-    let url = q.trim().replace(/^https?:\/\//, "");
-    let title = url;
-    if (!url.includes(".") || url.includes(" ")) { title = q.trim() + " — Search"; url = "google.com/search?q=" + encodeURIComponent(q.trim()); }
-    emitEngineCommand("navigation.navigate", { query: q, url, kind: "mock" });
-    markLoading(active);
-    setTabs((ts) => ts.map((x) => (x.id === active ? { ...x, url, title, heat: 0, status: "loading" } : x)));
-    setView("newtab"); setCmd(false); setAutoHide(false); record(active, "newtab", url, title);
-    sweep(flags.adblock && TRACKY.test(url) ? "good" : "ac");
-  }, [active, sweep, record, flags.adblock, markLoading]);
+    const load = buildBrowserLoadCommand("start", {
+      tab: t,
+      target,
+      detail: { lifecycle: "attached", status: "loading" },
+    });
+    emitEngineCommand("navigation.hard-reload", { id: t.id, url: t.url, bypass_cache: true });
+    emitEngineCommand(load.commandType, load.payload);
+    markLoading(t.id);
+    sweep("ac");
+    note("Hard reloaded " + t.url.split("/")[0]);
+    setCmd(false);
+  }, [markLoading, note, sweep]);
+  useEffect(() => {
+    const previous = window.__TURING_UI_ACTIONS__ || {};
+    const actions = {
+      ...previous,
+      navigate(query) {
+        navigate(query);
+        return true;
+      },
+      back() {
+        if (!canBack) return false;
+        goHist(-1);
+        return true;
+      },
+      forward() {
+        if (!canFwd) return false;
+        goHist(1);
+        return true;
+      },
+      reload(id) {
+        reloadTab(id || activeRef.current);
+        return true;
+      },
+      hardReload(id) {
+        hardReloadTab(id || activeRef.current);
+        return true;
+      },
+      openTab(url) {
+        openInNew(url);
+        return true;
+      },
+      openBackgroundTab(url) {
+        return openBackgroundTab(url);
+      },
+      newTab() {
+        addTab();
+        return true;
+      },
+      closeTab(id) {
+        closeTab(id || activeRef.current);
+        return true;
+      },
+      duplicateTab(id) {
+        duplicateTab(id || activeRef.current);
+        return true;
+      },
+      reopenClosed(index) {
+        if (typeof index === "number") reopenAt(index);
+        else reopenTab();
+        return true;
+      },
+      snapshot() {
+        const activeTab = tabs.find((item) => item.id === active) || null;
+        const history = tabHistories[active] || { stack: [], i: -1 };
+        return {
+          activeId: active,
+          activeTab: activeTab ? {
+            id: activeTab.id,
+            url: activeTab.url,
+            title: activeTab.title,
+            status: activeTab.status,
+            browserHref: activeTab.browserHref,
+            browserOrigin: activeTab.browserOrigin,
+            loadMode: activeTab.loadMode,
+            actualNetwork: activeTab.actualNetwork,
+          } : null,
+          tabCount: tabs.length,
+          visibleTabCount: visTabs.length,
+          hiddenTabCount: hidTabs.length,
+          canBack,
+          canForward: canFwd,
+          historyIndex: history.i,
+          historyLength: history.stack.length,
+          historyCurrent: history.stack[history.i] || null,
+          browserSession: {
+            activeLoads: browserSession.activeLoads,
+            actualNetworkTabs: browserSession.actualNetworkTabs,
+            simulatedTabs: browserSession.simulatedTabs,
+            suspendedTabs: browserSession.suspendedTabs,
+          },
+        };
+      },
+    };
+    window.__TURING_UI_ACTIONS__ = actions;
+    return () => {
+      if (window.__TURING_UI_ACTIONS__ === actions) window.__TURING_UI_ACTIONS__ = previous;
+    };
+  }, [active, addTab, browserSession.activeLoads, browserSession.actualNetworkTabs, browserSession.simulatedTabs, browserSession.suspendedTabs, canBack, canFwd, closeTab, duplicateTab, goHist, hardReloadTab, hidTabs.length, navigate, openBackgroundTab, openInNew, reloadTab, reopenAt, reopenTab, tabHistories, tabs, visTabs.length]);
 
   const SESSION = [
     { id: 9101, title: "Linear – Sprint board", url: "linear.app/nova/sprint", secure: true, heat: 0 },
@@ -2731,6 +3287,46 @@ export default function Nova() {
     setCmd(false);
   }, [note]);
 
+  const copyCurl = useCallback(() => {
+    const t = tabsRef.current.find((x) => x.id === activeRef.current);
+    const command = buildCurlCommand(t);
+    if (!command) { note("Open a site to copy as cURL"); setCmd(false); return; }
+    emitEngineCommand("navigation.copy-curl", { id: t.id, url: t.url, command });
+    try { navigator.clipboard && navigator.clipboard.writeText(command); } catch { }
+    note("cURL command copied");
+    setCmd(false);
+  }, [note]);
+
+  const clearSiteData = useCallback(() => {
+    const t = tabsRef.current.find((x) => x.id === activeRef.current);
+    const cleared = clearCurrentSiteData({
+      tab: t,
+      perms: { ...permsRef.current, ...sitePermsRef.current },
+      boosts: boostsRef.current,
+      shieldSites: shieldSitesRef.current,
+      zoomMap: zoomMapRef.current,
+    });
+    emitEngineCommand("site.clear-data", cleared.payload);
+    if (!cleared.domain) { note("Open a site to clear its data"); setCmd(false); return; }
+    setPerms((m) => { const next = { ...m }; delete next[cleared.domain]; return next; });
+    setSitePerms((m) => { const next = { ...m }; delete next[cleared.domain]; return next; });
+    setBoosts(cleared.boosts);
+    setShieldSites(cleared.shieldSites);
+    setZoomMap(cleared.zoomMap);
+    note("Cleared site data for " + cleared.domain);
+    setCmd(false);
+  }, [note]);
+
+  const openPrivateTab = useCallback(() => {
+    const tab = createPrivateTab(uid());
+    emitEngineCommand("tabs.private.create", { id: tab.id, url: tab.url, private: true });
+    setTabs((ts) => [...ts, tab]);
+    setActive(tab.id);
+    setView("newtab");
+    setCmd(false);
+    note("Private tab opened - history is off");
+  }, [note]);
+
   const toggleReader = useCallback(() => {
     emitEngineCommand("view.reader.toggle", { id: activeRef.current });
     setReaderIds((r) => ({ ...r, [activeRef.current]: !r[activeRef.current] }));
@@ -2740,61 +3336,57 @@ export default function Nova() {
   const toggleSplit = useCallback((id) => {
     emitEngineCommand("view.split.toggle", { requestedTab: id ?? null });
     setSplitId((s) => {
-      if (s) { note("Split view closed"); return null; }
-      const pick = tabsRef.current.find((t) => t.id !== activeRef.current && t.url !== "nova://newtab") || tabsRef.current.find((t) => t.id !== activeRef.current);
-      const other = id != null ? id : (pick || {}).id;
-      if (other == null) { note("Open another tab to split"); return null; }
+      const next = toggleSplitState(s, tabsRef.current, activeRef.current, id);
+      if (next.action === "closed") { note("Split view closed"); return next.splitId; }
+      if (next.action === "unavailable") { note("Open another tab to split"); return next.splitId; }
       note("Split view — drag a tab into either side · drag the middle to resize");
-      return other;
+      return next.splitId;
     });
     setCmd(false); setCtx(null);
   }, [note]);
 
   const assignPane = useCallback((side, id) => {
     const a = activeRef.current, s = splitIdRef.current;
-    if (id === a && id === s) return;
-    if (side === 1) { if (id === s) return; if (id === a) { setActive(s); setSplitId(id); } else setSplitId(id); }
-    else { if (id === a) return; if (id === s) { setSplitId(a); setActive(id); } else setActive(id); }
+    const next = assignPaneState(a, s, side, id);
+    if (next.activeId !== a) setActive(next.activeId);
+    if (next.splitId !== s) setSplitId(next.splitId);
   }, []);
   const assignPaneRef = useRef(null); assignPaneRef.current = assignPane;
   const closeSplit = useCallback((keep) => {
-    if (keep === "right") { const s = splitIdRef.current; if (s != null) setActive(s); }
-    setSplitId(null); note("Split view closed");
+    const next = closeSplitState(activeRef.current, splitIdRef.current, keep);
+    if (next.activeId !== activeRef.current) setActive(next.activeId);
+    setSplitId(next.splitId); note("Split view closed");
   }, [note]);
   const nudgeSplit = useCallback((d) => {
     if (splitIdRef.current == null) { note("No split view — ⌘\\ opens one"); return; }
-    setSplitRatio((r) => { const n = Math.max(0.22, Math.min(0.78, r + d)); note("Split " + Math.round(n * 100) + " / " + Math.round((1 - n) * 100)); return n; });
+    setSplitRatio((r) => { const n = nudgeSplitRatio(r, d); note("Split " + Math.round(n * 100) + " / " + Math.round((1 - n) * 100)); return n; });
   }, [note]);
   const nudgeRef = useRef(null); nudgeRef.current = nudgeSplit;
   const swapPanes = useCallback(() => {
     const a = activeRef.current, sp = splitIdRef.current;
     if (sp == null) { note("No split view — ⌘\\ opens one"); return; }
-    setActive(sp); setSplitId(a); setSplitRatio((r) => 1 - r); note("Panes swapped");
+    const next = swapPanesState(a, sp, splitRatioRef.current);
+    setActive(next.activeId); setSplitId(next.splitId); setSplitRatio(next.ratio); note("Panes swapped");
   }, [note]);
   const swapRef = useRef(null); swapRef.current = swapPanes;
-  const resetSplit = useCallback(() => { setSplitRatio(0.5); note("Panes reset to 50 / 50"); }, [note]);
+  const resetSplit = useCallback(() => { setSplitRatio(DEFAULT_SPLIT_RATIO); note("Panes reset to 50 / 50"); }, [note]);
   const saveLayout = useCallback(() => {
     const a = activeRef.current, sp = splitIdRef.current, ts = tabsRef.current;
     if (sp == null) { note("Open a split view first — ⌘\\"); return; }
-    const L = ts.find((t) => t.id === a), R = ts.find((t) => t.id === sp);
-    if (!L || !R) return;
-    const dom = (t) => t.url.split("/")[0];
-    const gname = L.group && L.group === R.group ? groupsRef.current?.[L.group]?.name : null;
-    const name = gname || (dom(L) + " ｜ " + dom(R));
-    const had = (layoutsRef.current[spaceId] || []).some((x) => x.name === name);
-    const entry = { name, left: a, right: sp, ratio: splitRatioRef.current, ld: dom(L), rd: dom(R) };
-    setLayouts((m) => ({ ...m, [spaceId]: [entry, ...(m[spaceId] || []).filter((x) => x.name !== name)].slice(0, 8) }));
-    note((had ? "Layout updated · " : "Layout saved · ") + name);
+    const entry = createSavedLayoutEntry(ts, groupsRef.current, a, sp, splitRatioRef.current);
+    if (!entry) return;
+    const { had } = saveLayoutState(layoutsRef.current, spaceId, entry);
+    setLayouts((m) => saveLayoutState(m, spaceId, entry).layouts);
+    note((had ? "Layout updated · " : "Layout saved · ") + entry.name);
   }, [spaceId, note]);
   const applyLayout = useCallback((i) => {
-    const l = (layoutsRef.current[spaceId] || [])[i];
-    if (!l) return;
-    const ts = tabsRef.current, has = (id) => ts.some((t) => t.id === id);
-    if (!has(l.left) || !has(l.right)) { note("Layout unavailable — those tabs are closed"); return; }
-    setActive(l.left); setSplitId(l.right); setSplitRatio(l.ratio); setView("newtab"); note("Layout · " + l.name);
+    const next = applySavedLayoutState(layoutsRef.current, spaceId, i, tabsRef.current);
+    if (!next) return;
+    if (next.unavailable) { note("Layout unavailable — those tabs are closed"); return; }
+    setActive(next.activeId); setSplitId(next.splitId); setSplitRatio(next.ratio); setView("newtab"); note("Layout · " + next.layout.name);
   }, [spaceId, note]);
   const forgetLayout = useCallback((i) => {
-    setLayouts((m) => ({ ...m, [spaceId]: (m[spaceId] || []).filter((_, j) => j !== i) }));
+    setLayouts((m) => forgetSavedLayoutState(m, spaceId, i));
     note("Layout forgotten");
   }, [spaceId, note]);
   const dblRef = useRef(0);
@@ -2805,7 +3397,7 @@ export default function Nova() {
     dblRef.current = now;
     const wrap = e.currentTarget.closest(".splitwrap"); if (!wrap) return;
     const div = e.currentTarget; div.classList.add("drag");
-    const move = (ev) => { const r = wrap.getBoundingClientRect(); const ratio = (ev.clientX - r.left) / r.width; setSplitRatio(Math.max(0.22, Math.min(0.78, ratio))); };
+    const move = (ev) => { const r = wrap.getBoundingClientRect(); const ratio = (ev.clientX - r.left) / r.width; setSplitRatio(clampSplitRatio(ratio)); };
     const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); document.body.classList.remove("col-resizing"); div.classList.remove("drag"); };
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); document.body.classList.add("col-resizing");
   }, [note, resetSplit]);
@@ -2824,58 +3416,11 @@ export default function Nova() {
     });
   }, [note]);
 
-  const duplicateTab = useCallback((id) => {
-    setTabs((ts) => {
-      const i = ts.findIndex((t) => t.id === id);
-      if (i === -1) return ts;
-      const copy = { ...ts[i], id: Date.now(), pin: false };
-      const n = [...ts]; n.splice(i + 1, 0, copy);
-      setActive(copy.id); setView("newtab");
-      record(copy.id, "newtab", copy.url, copy.title);
-      return n;
-    });
-    setCtx(null); sweep();
-  }, [record, sweep]);
-
-  const reopenAt = useCallback((idx) => {
-    const t = closedRef.current.splice(idx, 1)[0];
-    if (!t) return;
-    const nt = { ...t, id: Date.now() };
-    setTabs((ts) => [...ts, nt]);
-    setActive(nt.id); setView("newtab");
-    record(nt.id, "newtab", nt.url, nt.title);
-    setCmd(false); sweep();
-  }, [record, sweep]);
-
-  const closeAllTabs = useCallback(() => {
-    setLastSession(tabsRef.current);
-    const fresh = { id: Date.now(), title: "Turing — New Tab", url: "nova://newtab", secure: true, heat: 0 };
-    setTabs([fresh]); setActive(fresh.id); setView("newtab");
-    setConfirmClose(false); setSplitId(null);
-  }, []);
-
   const restoreSession = useCallback(() => {
     if (!lastSession) return;
     setTabs(lastSession); setActive(lastSession[0].id); setView("newtab");
-    setLastSession(null); note(`Restored ${lastSession.length} tabs`); sweep();
+    setLastSession(null); note(`Restored ${lastSession.length} tab${lastSession.length === 1 ? "" : "s"}`); sweep();
   }, [lastSession, note, sweep]);
-
-  const openInNew = useCallback((url) => {
-    const id = Date.now();
-    const clean = url.replace(/^https?:\/\//, "");
-    setTabs((ts) => [...ts, { id, title: clean, url: clean, secure: true, heat: 0 }]);
-    setActive(id); setView("newtab"); setCmd(false);
-    record(id, "newtab", clean, clean); sweep();
-  }, [record, sweep]);
-
-  const agentOpen = useCallback((url) => {
-    const clean = url.replace(/^https?:\/\//, "");
-    const dom = clean.split("/")[0];
-    if (tabsRef.current.some((t) => t.url.split("/")[0] === dom)) return;
-    const id = Date.now() + Math.floor(Math.random() * 100);
-    setTabs((ts) => [...ts, { id, title: clean, url: clean, secure: true, heat: 0 }]);
-    note("Agent opened " + dom + " — background tab, scoped");
-  }, [note]);
 
   const zenTimer = useCallback((mins) => {
     setZen(true); setCmd(false);
@@ -2883,34 +3428,43 @@ export default function Nova() {
     zenTimerRef.current = setTimeout(() => setZen(false), mins * 60000);
   }, []);
 
-  const addRef = useRef(null), closeRef = useRef(null), reopenRef = useRef(null);
   addRef.current = addTab; closeRef.current = closeTab; reopenRef.current = reopenTab;
   const copyRef = useRef(null), readerRef = useRef(null), splitRef = useRef(null), zoomRef = useRef(null);
-  copyRef.current = copyUrl; readerRef.current = toggleReader; splitRef.current = () => toggleSplit(); zoomRef.current = zoomBy;
+  copyRef.current = copyUrl; readerRef.current = toggleReader; splitRef.current = () => toggleSplit(); zoomRef.current = zoomBy; reloadRef.current = reloadTab;
   const goRef = useRef(null), markRef = useRef(null), aiRef = useRef(null);
   goRef.current = go; markRef.current = toggleBookmark; aiRef.current = () => setAi((v) => !v);
 
   const tidyTabs = useCallback(() => {
     setTabs((ts) => {
-      const n = ts.filter((t) => t.pin || t.heat < 2 || t.id === active);
-      const removed = ts.length - n.length;
-      if (removed) {
+      const next = tidyTabsState(ts, active);
+      if (next.removed) {
         const prev = ts;
-        note(`Closed ${removed} faded tab${removed === 1 ? "" : "s"}`, [{ label: "Undo", fn: () => { setTabs(prev); setNotice(null); } }]);
+        note(`Closed ${next.removed} faded tab${next.removed === 1 ? "" : "s"}`, [{ label: "Undo", fn: () => { setTabs(prev); setNotice(null); } }]);
       } else note("Nothing to tidy yet");
-      return n.length ? n : ts;
+      return next.tabs;
     });
   }, [active, note]);
 
   const [historyEntries, setHistoryEntries] = useState(HISTORY);
+  const requestWindowControl = useCallback((action) => {
+    emitEngineCommand(windowCommandType(action), { platform });
+  }, [platform]);
   const delHistory = useCallback((id) => {
-    setHistoryEntries((entries) => entries.filter((entry) => entry.id !== id));
+    setHistoryEntries((entries) => removeHistoryEntry(entries, id));
     emitEngineCommand("navigation.history", { action: "remove", id });
+  }, []);
+  const delHistoryBulk = useCallback((ids) => {
+    setHistoryEntries((entries) => removeHistoryEntries(entries, ids));
+    emitEngineCommand("navigation.history", { action: "remove-many", ids });
   }, []);
 
   return (
     <div
-      className={"stage nova" + (theme === "light" ? " light" : "") + (density === "compact" ? " compact" : "")}
+      className={"stage nova" + (theme === "light" ? " light" : "") + (density === "compact" ? " compact" : "") + " " + windowFrameState(maximized)}
+      data-platform={platform}
+      data-window-frame={windowFrameState(maximized)}
+      data-tab-count={tabs.length}
+      data-visible-tab-count={visTabs.length}
       style={{ ...themeVars, "--ac": customVars["--ac"] || tint, "--ac-soft": rgba(customVars["--ac"] || tint, theme === "light" ? 0.11 : 0.12), "--ac-line": rgba(customVars["--ac"] || tint, 0.4) }}
       onClickCapture={(event) => {
         const control = describeControl(event);
@@ -2935,39 +3489,38 @@ export default function Nova() {
 
       {/* ===== the bar — window, navigation, tabs, and address in one ===== */}
       {(!hideBar || peek) && (
-      <div className={"bar" + (hideBar ? " float" : "")} onMouseLeave={hideBar ? () => { if (!popRef.current) setPeek(false); } : undefined}>
+      <div className={"bar " + platform + (hideBar ? " float" : "")} onMouseLeave={hideBar ? () => { if (!popRef.current) setPeek(false); } : undefined}>
+        <div className="drag-strip" aria-hidden />
         {loading && <span className="lsweep" style={{ background: `linear-gradient(90deg,transparent,var(--${sweepClr}),transparent)` }} />}
-        <div className="traffic"><span className="dot r" onClick={() => (tabsRef.current.length > 3 ? setConfirmClose(true) : closeAllTabs())} style={{ cursor: "pointer" }} /><span className="dot y" /><span className="dot g" /></div>
-        {(tabPos === "left" || tabPos === "right") && (
-          <button className="ib" style={{ width: 28, height: 28 }} title={(sideOpen ? "Hide" : "Show") + " sidebar (⇧⌘S)"} onClick={() => sideRef.current()}>
-            {tabPos === "right" ? <PanelRight size={15} /> : <PanelLeft size={15} />}
-          </button>
-        )}
-        <div className="nav">
-          <button className={"ib" + (canBack ? "" : " off")}
-            onClick={() => { if (heldRef.current) { heldRef.current = false; return; } canBack && goHist(-1); }}
-            onMouseDown={() => { glanceT.current = setTimeout(() => { heldRef.current = true; setPop("trail"); }, 400); }}
-            onMouseUp={() => clearTimeout(glanceT.current)} onMouseLeave={() => clearTimeout(glanceT.current)}
-            title="Back · hold for trail"><ArrowLeft size={16} /></button>
-          <button className={"ib" + (canFwd ? "" : " off")} onClick={() => canFwd && goHist(1)}><ArrowRight size={16} /></button>
-          <button className="ib" title="Reload page" onClick={() => sweep()}><RotateCw size={15} /></button>
-        </div>
+        <WindowControls platform={platform} onCommand={requestWindowControl} />
+        <div className="drag-rail" aria-hidden />
+        <div className="bar-main">
+          {(tabPos === "left" || tabPos === "right") && (
+            <button className="ib" style={{ width: 28, height: 28 }} title={(sideOpen ? "Hide" : "Show") + " sidebar (⇧⌘S)"} onClick={() => sideRef.current()}>
+              {tabPos === "right" ? <PanelRight size={16} /> : <PanelLeft size={16} />}
+            </button>
+          )}
+          <div className="nav">
+            <button className={"ib" + (canBack ? "" : " off")}
+              onClick={() => { if (heldRef.current) { heldRef.current = false; return; } canBack && goHist(-1); }}
+              onMouseDown={() => { glanceT.current = setTimeout(() => { heldRef.current = true; setPop("trail"); }, 400); }}
+              onMouseUp={() => clearTimeout(glanceT.current)} onMouseLeave={() => clearTimeout(glanceT.current)}
+              title="Back · hold for trail"><ArrowLeft size={16} /></button>
+            <button className={"ib" + (canFwd ? "" : " off")} onClick={() => canFwd && goHist(1)} title="Forward"><ArrowRight size={16} /></button>
+            <button className="ib" title="Reload page" onClick={() => reloadTab()}><RotateCw size={16} /></button>
+          </div>
 
-        {tabPos === "top" ? (
-          tabs.length === 1 ? (
+          {tabPos === "top" ? (
+          tabs.length === 1 && chromeLayout === "minimal" ? (
             <div className="ttabs" style={{ justifyContent: "center" }}>
-              <button className="site" style={{ flex: "0 1 auto", maxWidth: 420, padding: "0 14px" }} onClick={() => setCmd(true)} title="Search or enter address · ⌘K">
-                {!isNT && <Lock size={11} color="var(--good)" />}
-                {isNT ? <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--tx3)" }}>Search or enter address</span> : <UrlText url={tab.url} />}
-                <span className="kbd">⌘K</span>
-              </button>
+              <AddressButton isNewTab={isNT} url={tab.url} secure={tab.secure} onOpen={() => setCmd(true)} centered />
               <div className="dropcue" ref={cueRef} aria-hidden />
             {hidTabs.length > 0 && (
               <button className="ovf" onClick={() => setTabSearch(true)} title={hidTabs.length + " more tabs · ⇧⌘A"}>
-                <ChevronDown size={13} /><span className="mono">{hidTabs.length}</span>
+                <ChevronDown size={12} /><span className="mono">{hidTabs.length}</span>
               </button>
             )}
-            <button className="newtab" onClick={addTab} aria-label="New tab"><Plus size={15} /></button>
+            <button className="newtab" onClick={addTab} aria-label="New tab"><Plus size={16} /></button>
             </div>
           ) : (
           <div className="ttabs" ref={stripRef} onDoubleClick={(e) => { if (e.target.classList && e.target.classList.contains("ttabs")) addTab(); }}>
@@ -2977,16 +3530,24 @@ export default function Nova() {
               const fadeCls = !on && !t.pin && flags.fade && t.heat > 0 ? " s" + t.heat : "";
               const peeking = glance && glance.id === t.id ? " peeking" : "";
               if (renameId === t.id) return (
-                <div key={t.id} className="ttab on" style={{ minWidth: 140 }}>
-                  <input autoFocus className="rn" defaultValue={t.label || t.title}
-                    onKeyDown={(e) => { if (e.key === "Enter") { const v = e.target.value.trim(); setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, label: v || undefined } : x)); setRenameId(null); } if (e.key === "Escape") setRenameId(null); }}
-                    onBlur={(e) => { const v = e.target.value.trim(); setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, label: v || undefined } : x)); setRenameId(null); }} />
-                </div>
+                <TopTabRenameChip key={t.id} tab={t}
+                  onCommit={(v) => { setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, label: v || undefined } : x)); setRenameId(null); }}
+                  onCancel={() => setRenameId(null)} />
               );
               return (
-                <div key={t.id} className={"ttab" + (on ? " on" : "") + (t.pin ? " pinned" : "") + (t.status === "error" ? " err" : "") + (t.group ? " gm" : "") + (kinG && t.group === kinG ? " kin" : "") + fadeCls + peeking + (dragId === t.id ? " ghost" : "") + (closingIds.has(t.id) ? " closing" : "") + (agentOn.ids.includes(t.id) ? (agentOn.wait ? " agentwait" : " agenton") : "")}
-                  data-id={t.id} data-flip={"t" + t.id}
-                  onPointerDown={(e) => { if (e.button === 1) { e.preventDefault(); e.stopPropagation(); closeTab(t.id, e); return; } startTabDrag(t)(e); }}
+                <TopTabChip key={t.id} tab={t} tabIndex={ti} active={on} activeUrl={tab.url} isNewTab={isNT}
+                  addressInTab={chromeLayout === "minimal"}
+                  remoteFavicons={REMOTE_FAVICONS} modifierHeld={modHeld}
+                  agentActive={agentOn.ids.includes(t.id)} agentWaiting={agentOn.wait}
+                  className={"ttab" + (on ? " on" : "") + (t.pin ? " pinned" : "") + (t.status === "error" ? " err" : "") + (t.group ? " gm" : "") + (kinG && t.group === kinG ? " kin" : "") + fadeCls + peeking + (dragId === t.id ? " ghost" : "") + (closingIds.has(t.id) ? " closing" : "") + (agentOn.ids.includes(t.id) ? (agentOn.wait ? " agentwait" : " agenton") : "")}
+                  title={on ? "Search or enter address · ⌘K" : t.title + " · hold to glance · right-click for options"}
+                  onPointerDown={(e) => { if (e.button === 0) tabPointerRef.current = { id: t.id, x: e.clientX, y: e.clientY, moved: false }; if (e.button === 1) { e.preventDefault(); e.stopPropagation(); closeTab(t.id, e); return; } startTabDrag(t)(e); }}
+                  onPointerMove={(e) => {
+                    const pointer = tabPointerRef.current;
+                    if (pointer.id === t.id && Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) > 5) {
+                      pointer.moved = true;
+                    }
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     const nr = e.currentTarget.closest(".nova").getBoundingClientRect();
@@ -2994,6 +3555,12 @@ export default function Nova() {
                     setCtx({ id: t.id, x: (e.clientX - nr.left) / s, y: (e.clientY - nr.top) / s });
                   }}
                   onClick={(e) => {
+                    const pointer = tabPointerRef.current;
+                    if (pointer.id === t.id && pointer.moved) {
+                      tabPointerRef.current = { id: null, x: 0, y: 0, moved: false };
+                      return;
+                    }
+                    tabPointerRef.current = { id: null, x: 0, y: 0, moved: false };
                     if (e.detail > 1) return;
                     if (heldRef.current) { heldRef.current = false; return; }
                     if (t.status === "error") { markLoading(t.id); note("Retrying " + t.url.split("/")[0] + "…"); selectTab(t); return; }
@@ -3003,28 +3570,9 @@ export default function Nova() {
                   onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(t.id, e); return; } if (e.button === 0 && !on) glanceT.current = setTimeout(() => { heldRef.current = true; setGlance(t); }, 320); }}
                   onMouseUp={() => { clearTimeout(glanceT.current); setGlance(null); }}
                   onMouseLeave={() => { clearTimeout(glanceT.current); setGlance(null); }}
-                  title={on ? "Search or enter address · ⌘K" : t.title + " · hold to glance · right-click for options"}>
-                  <span className="tst" aria-hidden>
-                    {on && t.status !== "loading" && <span className="tsearch"><Search size={10.5} /></span>}
-                    {t.status === "loading" ? <i className="tspin" />
-                    : t.status === "error" ? <i className="terr" title="Couldn’t load — click to retry" />
-                    : t.pin ? <Pin size={10} color="var(--tx3)" />
-                    : t.audio ? (
-                      <button className="aud" title={t.audio === "muted" ? "Auto-muted — tap to unmute" : "Playing — tap to mute"}
-                        onClick={(e) => { e.stopPropagation(); note(t.audio === "muted" ? "Unmuted" : "Muted"); setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, audio: x.audio === "muted" ? "on" : "muted" } : x)); }}>
-                        {t.audio === "muted" ? <VolumeX size={11} /> : <Volume2 size={11} color="var(--ac)" />}
-                      </button>
-                    ) : <FavImg d={t.url.split("/")[0]} />}
-                  </span>
-                  {agentOn.ids.includes(t.id) && (
-                    <span className="agdot" title={agentOn.wait ? "Agent is waiting for you to approve a step" : "An agent is working on this tab"} aria-hidden />
-                  )}
-                  {modHeld && ti < 9 && <span className="numhint">{ti + 1}</span>}
-                  {on && !isNT && <Lock size={11} color="var(--good)" onClick={(e) => { e.stopPropagation(); setPop(pop === "security" ? null : "security"); }} />}
-                  {on ? (isNT ? <span className="ttl" style={{color:"var(--tx3)"}}>Search or enter address</span> : <UrlText url={tab.url} />) : <span className="ttl">{t.label || t.title}</span>}
-                  {on && <span className="kbd">⌘K</span>}
-                  {!t.pin && <button className="xc" onClick={(e) => closeTab(t.id, e)} aria-label="Close tab"><X size={12} /></button>}
-                </div>
+                  onSecurityClick={(e) => { e.stopPropagation(); setPop(pop === "security" ? null : "security"); }}
+                  onAudioToggle={(e) => { e.stopPropagation(); note(t.audio === "muted" ? "Unmuted" : "Muted"); setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, audio: x.audio === "muted" ? "on" : "muted" } : x)); }}
+                  onClose={(e) => closeTab(t.id, e)} />
               );
               };
               // one element type: chips. members carry a colored dot; a collapsed group IS a chip.
@@ -3037,30 +3585,23 @@ export default function Nova() {
                 if (!g) { items.push(chip(t, tabs.indexOf(t))); i++; continue; }
                 const gid = t.group, members = [];
                 while (i < src2.length && src2[i].group === gid) { members.push(src2[i]); i++; }
+                const groupHasAgent = members.some((m) => agentOn.ids.includes(m.id));
                 if (g.collapsed) {
                   items.push(
-                    <div key={"g" + gid} className={"ttab fold" + (members.some((m) => agentOn.ids.includes(m.id)) ? (agentOn.wait ? " agentwait" : " agenton") : "")}
-                      data-gid={gid} data-flip={"g" + gid}
-                      title={g.name + " — " + members.length + " tabs · click to expand" + (members.some((m) => agentOn.ids.includes(m.id)) ? (agentOn.wait ? " · agent needs your approval inside" : " · an agent is working in here") : "")}
+                    <TopTabFoldedGroup key={"g" + gid} groupId={gid} name={g.name} color={g.color}
+                      count={members.length} agentActive={groupHasAgent} agentWaiting={agentOn.wait}
                       onPointerDown={startGroupDrag(gid)}
-                      onClick={(e) => { if (e.currentTarget.dataset.dragged) return; setGroups((gs) => ({ ...gs, [gid]: { ...g, collapsed: false } })); }}>
-                      <span className="tst"><i className="gdot" style={{ background: g.color }} /></span>
-                      <span className="ttl">{g.name}</span>
-                      {members.some((m) => agentOn.ids.includes(m.id)) && <span className="agdot" aria-hidden />}
-                      <span className="fold-n mono">{members.length}</span>
-                      <span className="fold-x"><ChevronDown size={11} /></span>
-                    </div>
+                      onClick={(e) => { if (e.currentTarget.dataset.dragged) return; setGroups((gs) => ({ ...gs, [gid]: { ...g, collapsed: false } })); }} />
                   );
                 } else {
                   items.push(
-                    <div key={"g" + gid} className="trun" data-flip={"g" + gid} style={{ "--gc": g.color }}>
-                      <button className={"gpill" + (members.some((m) => agentOn.ids.includes(m.id)) ? " agenton" : "")}
-                        title={g.name + " — click to collapse · drag to move the group"}
-                        onPointerDown={startGroupDrag(gid)}
-                        onMouseEnter={() => setKinG(gid)} onMouseLeave={() => setKinG(null)}
-                        onClick={(e) => { if (e.currentTarget.dataset.dragged) return; setGroups((gs) => ({ ...gs, [gid]: { ...g, collapsed: true } })); }}>{g.name}<ChevronDown size={9} className="gp-c" /></button>
+                    <TopTabGroupRun key={"g" + gid} groupId={gid} name={g.name} color={g.color}
+                      agentActive={groupHasAgent}
+                      onPointerDown={startGroupDrag(gid)}
+                      onMouseEnter={() => setKinG(gid)} onMouseLeave={() => setKinG(null)}
+                      onClick={(e) => { if (e.currentTarget.dataset.dragged) return; setGroups((gs) => ({ ...gs, [gid]: { ...g, collapsed: true } })); }}>
                       {members.map((m) => chip(m, tabs.indexOf(m)))}
-                    </div>
+                    </TopTabGroupRun>
                   );
                 }
               }
@@ -3069,44 +3610,27 @@ export default function Nova() {
             <div className="dropcue" ref={cueRef} aria-hidden />
             {hidTabs.length > 0 && (
               <button className="ovf" onClick={() => setTabSearch(true)} title={hidTabs.length + " more tabs · ⇧⌘A"}>
-                <ChevronDown size={13} /><span className="mono">{hidTabs.length}</span>
+                <ChevronDown size={12} /><span className="mono">{hidTabs.length}</span>
               </button>
             )}
-            <button className="newtab" onClick={addTab} aria-label="New tab"><Plus size={15} /></button>
+            <button className="newtab" onClick={addTab} aria-label="New tab"><Plus size={16} /></button>
           </div>
           )
-        ) : (
-          <button className="site" onClick={() => setCmd(true)} title="Search or enter address · ⌘K">
-            {!isNT && <Lock size={11} color="var(--good)" />}
-            {isNT ? <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--tx3)" }}>Search or enter address</span> : <UrlText url={tab.url} />}
-            <span className="kbd">⌘K</span>
-          </button>
-        )}
+          ) : (
+            <AddressButton isNewTab={isNT} url={tab.url} secure={tab.secure} onOpen={() => setCmd(true)} onSecurity={isNT ? undefined : () => setPop(pop === "security" ? null : "security")} />
+          )}
 
-        {(() => { const z = zoomMap[tab.url.split("/")[0]]; return z && Math.abs(z - 1) > 0.01 ? (
-          <button className="zoomchip mono" title="Reset zoom (⌘0)" onClick={() => setZoomMap((m) => ({ ...m, [tab.url.split("/")[0]]: 1 }))}>{Math.round(z * 100)}%</button>
-        ) : null; })()}
-        <span className="bar-sep" style={{ marginLeft: "auto" }} />
-        <div className="acts" style={{ marginLeft: 0 }}>
+          <ZoomChip zoom={zoomMap[tab.url.split("/")[0]]} onReset={() => setZoomMap((m) => ({ ...m, [tab.url.split("/")[0]]: 1 }))} />
+          <span className="bar-sep" style={{ marginLeft: "auto" }} />
+          <div className="acts" style={{ marginLeft: 0 }}>
           {flags.devmode && <PerfPill onClick={() => { setDock(true); setDockTab("elements"); }} />}
           {flags.devmode && (
-            <button className={"ib" + (dock ? " on" : "")} onClick={() => setDock((v) => !v)} title="Inspector · ⌥⌘I"><Terminal size={15} /></button>
+            <button className={"ib" + (dock ? " on" : "")} onClick={() => setDock((v) => !v)} title="Inspector · ⌥⌘I"><Terminal size={16} /></button>
           )}
-          <button className={"ib" + (ai ? " on" : "")} onClick={() => setAi((v) => !v)} title="Ask Turing · ⌘E"><Sparkles size={15} /></button>
-          {(() => {
-            const dm = tab.url.split("/")[0];
-            const has = vault.some((e) => e.site === dm || dm.endsWith("." + e.site));
-            return (
-              <button className={"ib" + (pop === "vault" ? " on" : "")} onClick={() => setPop(pop === "vault" ? null : "vault")}
-                title={has ? "Saved login for " + dm : "Passwords"} style={{ position: "relative" }}>
-                <KeyRound size={16} />
-                {has && !vaultLocked && <span className="kdot" />}
-              </button>
-            );
-          })()}
+          <button className={"ib" + (ai ? " on" : "")} onClick={() => setAi((v) => !v)} title="Ask Nova · ⌘E"><Sparkles size={16} /></button>
           <button className={"ib" + (pop === "approve" ? " on" : "")} style={{ position: "relative" }}
             onClick={() => setPop(pop === "approve" ? null : "approve")}
-            title={approvals.length ? approvals.length + " action waiting on you" : "Nothing waiting on you"}>
+            title={approvals.length ? approvals.length + (approvals.length === 1 ? " action" : " actions") + " waiting on you" : "Nothing waiting on you"}>
             <Gavel size={16} />
             {approvals.length > 0 && <span className="apqbadge">{approvals.length}</span>}
           </button>
@@ -3118,7 +3642,7 @@ export default function Nova() {
             return (
               <button className={"ib" + (pop === "shield" ? " on" : "")} style={{ position: "relative" }}
                 onClick={() => setPop(pop === "shield" ? null : "shield")}
-                title={"Turing Shield — " + (n ? n + " blocked on this page" : "off for this site")}>
+                title={"Nova Shield — " + (n ? n + " blocked on this page" : "off for this site")}>
                 <ShieldCheck size={16} />
                 {n > 0 && <span className="shbadge">{n > 99 ? "99+" : n}</span>}
               </button>
@@ -3127,8 +3651,15 @@ export default function Nova() {
           <button className="avatar avmenu" onClick={() => setPop(pop === "profile" ? null : "profile")} title={profile + " · spaces, settings & more"}>
             {profile[0]}<span className="av-sp" style={{ background: tint }} />
           </button>
+          </div>
         </div>
       </div>
+      )}
+
+      {chromeLayout === "normal" && tabPos === "top" && !hideBar && (
+        <div className="addrbar">
+          <AddressButton isNewTab={isNT} url={tab.url} secure={tab.secure} onOpen={() => setCmd(true)} onSecurity={isNT ? undefined : () => setPop(pop === "security" ? null : "security")} />
+        </div>
       )}
 
       <div className="mid">
@@ -3141,7 +3672,7 @@ export default function Nova() {
         <div className="main">
 
       {/* ===== bookmarks bar (off by default) ===== */}
-      {bkbar && !hideBar && (
+      {flags.bookmarksBar && !hideBar && (
         <div className="bkbar">
           {marks.map((b, i) => (
             <button key={i} className="bk" onClick={() => navigate(b.u || b.name.toLowerCase().replace(/ /g, "") + ".com")}><Fav f={b} size={14} />{b.name}</button>
@@ -3150,7 +3681,7 @@ export default function Nova() {
       )}
 
       {/* ===== viewport ===== */}
-      <div className="view"
+      <div className={"view" + (isNT ? " view-nt" : "")}
         onMouseOver={(e) => { const l = e.target.closest && e.target.closest("a[href], [data-url]"); setPeekUrl(l ? (l.dataset.url || l.getAttribute("href")) : null); }}
         onMouseLeave={() => setPeekUrl(null)}
         onContextMenu={(e) => {
@@ -3160,6 +3691,7 @@ export default function Nova() {
         const s = nr.width / DESIGN_W;
         setPageCtx({ x: (e.clientX - nr.left) / s, y: (e.clientY - nr.top) / s });
       }}>
+        {viewportReady && (<>
         {view === "newtab" && (glance ? <SitePage key={"g" + glance.id} tab={glance} /> :
           isNT ? <NewTab heroFocus={heroFocus} setHeroFocus={setHeroFocus} dev={flags.devmode} onNavigate={navigate}
                    restore={lastSession && { n: lastSession.length, go: restoreSession, dismiss: () => setLastSession(null) }}
@@ -3174,7 +3706,7 @@ export default function Nova() {
                 <div className="pane-h"><span className="pane-dom"><FavImg d={tab.url.split("/")[0]} size={13} /><span className="mono">{tab.url.split("/")[0]}</span></span>
                   <button className="ib" title="Close this pane" style={{ width: 22, height: 22 }} onClick={() => closeSplit("right")}><X size={12} /></button></div>
                 <div className="pane-body">
-                  <SitePage key={tab.id + tab.url} tab={tab} mem={scrollMem} reader={readerIds[tab.id]} zoom={(zoomMap[tab.url.split("/")[0]] || 1) * textScale} onDir={(h) => flags.autozen && !zen && setAutoHide(h)} />
+                  <SitePage key={tab.id + tab.url} tab={tab} mem={scrollMem} reader={readerIds[tab.id]} zoom={(zoomMap[tab.url.split("/")[0]] || 1) * textScale} onDir={(h) => flags.autozen && !zen && setAutoHide(h)} onBrowserLoad={activeLoadEvent} />
                 </div>
               </div>
               <div className="pane-divider" onPointerDown={startDivider}
@@ -3183,7 +3715,7 @@ export default function Nova() {
                 <div className="pane-h"><span className="pane-dom"><FavImg d={tabs.find((x) => x.id === splitId).url.split("/")[0]} size={13} /><span className="mono">{tabs.find((x) => x.id === splitId).url.split("/")[0]}</span></span>
                   <button className="ib" title="Close this pane" style={{ width: 22, height: 22 }} onClick={() => closeSplit("left")}><X size={12} /></button></div>
                 <div className="pane-body">
-                  <SitePage key={"s" + splitId} tab={tabs.find((x) => x.id === splitId)} mem={scrollMem} zoom={textScale} />
+                  <SitePage key={"s" + splitId} tab={tabs.find((x) => x.id === splitId)} mem={scrollMem} zoom={textScale} onBrowserLoad={activeLoadEvent} />
                 </div>
               </div>
             </div>
@@ -3191,14 +3723,15 @@ export default function Nova() {
           tab.status === "error" ? <ErrorPage key={"err" + tab.id} tab={tab} note={note} onRetry={() => { markLoading(tab.id); note("Retrying " + tab.url.split("/")[0] + "…"); }} onResources={() => goRef.current("resources")} /> :
           <SitePage key={tab.id + tab.url} tab={tab} mem={scrollMem} reader={readerIds[tab.id]} zoom={(zoomMap[tab.url.split("/")[0]] || 1) * textScale} onDir={(h) => flags.autozen && !zen && setAutoHide(h)} onAsk={setSelPill}
             boost={boosts[tab.url.split("/")[0]]} translated={translated[tab.id]} onShowOriginal={() => setTranslated((m) => ({ ...m, [tab.id]: false }))}
-            onLittle={(u) => setLittle({ url: u })} />)}
+            onLittle={(u) => setLittle({ url: u })} onBrowserLoad={activeLoadEvent} />)}
         {view === "settings" && <SettingsPage sec={setSec} setSec={setSetSec} flags={flags} toggle={toggle} tabPos={tabPos} setTabPos={setTabPos} textScale={textScale} setTextScale={setTextScale} theme={theme} setTheme={setTheme}
-          studio={{ themeId, applyPreset, customVars, setCustomVars, fontSans, setFontSans, fontMono, setFontMono, density, setDensity, radius, setRadius, note }} landing={landing} setLanding={setLanding}
+          studio={{ themeId, applyPreset, customVars, setCustomVars, fontSans, setFontSans, fontMono, setFontMono, density, setDensity, chromeLayout, setChromeLayout, radius, setRadius, note }} landing={landing} setLanding={setLanding}
           vault={vault} setVault={setVault} vaultLocked={vaultLocked} setVaultLocked={setVaultLocked} note={note} go={go}
           tabs={tabs} spaces={spaces} spaceId={spaceId} reading={reading} notesBySpace={notesBySpace} layouts={layouts} sched={sched} setSched={setSched}
+          shellData={shellData}
           agentLog={agentLog} setAgentLog={setAgentLog} agentCaps={agentCaps} setAgentCaps={setAgentCaps}
           watches={watches} setWatches={setWatches} conns={conns} setConns={setConns} />}
-        {view === "history" && <HistoryPage entries={historyEntries} onDel={delHistory} note={note} />}
+        {view === "history" && <HistoryPage entries={historyEntries} onDel={delHistory} onBulkDel={delHistoryBulk} note={note} />}
         {view === "agents" && (
           <AgentsPage sec={agentSec} setSec={setAgentSec} log={agentLog} setLog={setAgentLog}
             caps={agentCaps} setCaps={setAgentCaps} sched={sched} setSched={setSched}
@@ -3215,6 +3748,7 @@ export default function Nova() {
         {view === "migrate" && <MigrationPage note={note} />}
         {view === "extensions" && <ExtensionsPage note={note} />}
         {view === "downloads" && <DownloadsPage note={note} />}
+        </>)}
 
         {/* popovers */}
         {pop && <div className="backdrop" onClick={() => setPop(null)} />}
@@ -3237,7 +3771,7 @@ export default function Nova() {
           <div className="pop acct" style={{ top: 4, right: 10, maxHeight: 720, overflowY: "auto" }}>
             <div className="acct-id">
               <span className="avatar" style={{ width: 26, height: 26, fontSize: 11.5 }}>{profile[0]}</span>
-              <div><div className="t">{profile}</div><div className="s">Turing account</div></div>
+              <div><div className="t">{profile}</div><div className="s">Nova account</div></div>
               <span style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
                 {["Byron", "Wade’s Plumbing", "Guest"].map((n) => (
                   <button key={n} className={"pf" + (profile === n ? " on" : "")} title={n} onClick={() => setProfile(n)}
@@ -3259,7 +3793,7 @@ export default function Nova() {
               <button className="mitem" onClick={() => go("extensions")}><Puzzle size={15} /> Extensions</button>
               <div className="msep" />
               <button className="mitem" onClick={() => { setZen(true); setPop(null); }}><Eye size={15} /> Zen mode <span className="r">⌘⏎</span></button>
-              <button className="mitem" onClick={() => { setBkbar((v) => !v); setPop(null); }}><Star size={15} /> Bookmarks bar <span className="r">⇧⌘B</span></button>
+              <button className="mitem" onClick={() => { toggle("bookmarksBar"); setPop(null); }}><Star size={15} /> Bookmarks bar <span className="r">⇧⌘B</span></button>
               <div className="msep" />
               <button className="mitem" onClick={() => { setPop(null); setInspector(true); }}><SlidersHorizontal size={15} /> Project details…</button>
               <button className="mitem" onClick={() => go("settings", "general")}><Settings size={15} /> Settings <span className="r">⌘,</span></button>
@@ -3267,7 +3801,7 @@ export default function Nova() {
             </div>
           </div>
         )}
-        {pop === "security" && <SecurityPop flags={flags} go={go} domain={tab.url.split("/")[0]} perms={perms} setPerm={setPerm}
+        {pop === "security" && <SecurityPop flags={flags} go={go} domain={tab.url.split("/")[0]} secure={tab.secure} perms={perms} setPerm={setPerm}
           onReceipt={() => setPop("receipt")} />}
         {pop === "receipt" && <ReceiptPop domain={tab.url.split("/")[0]} close={() => setPop(null)} />}
         {inspector && <SpaceInspector space={{ name: space.name, tint }} tabsN={tabs.length} close={() => setInspector(false)}
@@ -3288,42 +3822,40 @@ export default function Nova() {
         {pop === "approve" && (
           <ApprovalPop items={approvals} onClose={() => setPop(null)} go={go}
             onDecide={(a, ok) => {
-              setApprovals((v) => v.filter((x) => x.id !== a.id));
-              setAgentLog((v) => [{
-                id: Date.now(), t: "just now", agent: a.agent, verb: ok ? a.verb + "ed" : "Blocked",
-                target: a.target, site: a.site, status: ok ? "applied" : "blocked",
-                detail: ok ? "You approved this once. It ran immediately and can still be undone."
-                           : "You denied this. The agent stopped and will not retry without asking.",
-                diff: ok ? a.diff : [],
-              }, ...v]);
+              const decided = decideAgentApprovalState({
+                approvals,
+                log: agentLog,
+                approval: a,
+                decision: ok ? "approve" : "deny",
+              });
+              emitEngineCommand(decided.command.commandType, decided.command.payload);
+              setApprovals(decided.approvals);
+              setAgentLog(decided.log);
               note(ok ? "Approved — " + a.verb.toLowerCase() + " " + a.target : "Denied — nothing happened",
                 [{ label: "See log", fn: () => go("agents", "activity") }]);
             }} />
         )}
         {pop === "site" && (() => {
           const dm = tab.url.split("/")[0];
-          return <SiteControls dom={dm} zoom={zoomMap[dm] || 1} setZoom={(z) => setZoomMap((m) => ({ ...m, [dm]: z }))}
-            perms={sitePerms} setPerms={setSitePerms} level={shieldSites[dm] || "standard"}
-            setLevel={(v) => { setShieldSites((m) => ({ ...m, [dm]: v })); setPop(null); note("Shield " + v + " on " + dm); }}
+          return <SiteControls dom={dm}
+            perms={sitePerms} setPerms={setSitePerms} zoomMap={zoomMap} setZoomMap={setZoomMap}
+            shieldSites={shieldSites} setShieldSites={setShieldSites}
             onClose={() => setPop(null)} note={note} go={go} />;
         })()}
         {taskm && <TaskManager tabs={tabs} onClose={() => setTaskm(false)} note={note}
           onMergeDup={(urls) => {
-            const seen = {};
-            const keep = tabs.filter((t) => {
-              if (!urls.includes(t.url)) return true;
-              if (seen[t.url]) return false;
-              seen[t.url] = t.id; return true;
-            });
-            const removed = tabs.length - keep.length;
-            if (!keep.some((t) => t.id === active)) {
-              const dead = tabs.find((t) => t.id === active);
-              if (dead && seen[dead.url]) setActive(seen[dead.url]);
-            }
-            setTabs(keep);
-            note("Merged duplicates — " + removed + " tab" + (removed === 1 ? "" : "s") + " closed");
+            const next = mergeDuplicateTabsState(tabs, urls, active);
+            if (next.activeTabId !== active) setActive(next.activeTabId);
+            setTabs(next.tabs);
+            note("Merged duplicates — " + next.removed + " tab" + (next.removed === 1 ? "" : "s") + " closed");
           }}
-          onSleep={(id) => { setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, asleep: !t.asleep } : t))); note("Tab slept — memory released"); }}
+          onSleep={(id) => {
+            setTabs((ts) => {
+              const next = toggleSleepingTabState(ts, id);
+              note(next.asleep ? "Tab slept — memory released" : "Tab awake");
+              return next.tabs;
+            });
+          }}
           onClose1={(id) => { closeTab(id); }} />}
         {hints && <HintLayer onDone={() => setHints(false)} note={note} />}
         {tabSearch && (
@@ -3344,22 +3876,38 @@ export default function Nova() {
           const dm = tab.url.split("/")[0];
           return <ShieldPop flags={flags} toggle={toggle} go={go} dom={dm}
             level={shieldSites[dm] || "standard"}
-            setLevel={(v) => { setShieldSites((m) => ({ ...m, [dm]: v })); note("Shield · " + v + " on " + dm); }}
+            setLevel={(v) => { setShieldSites((m) => setSiteShieldState(m, dm, v)); note("Shield · " + v + " on " + dm); }}
             weekTotal={12480 + (hashStr(spaceId) % 900)} />;
         })()}
 
-        {pop === "trail" && <TrailPop hist={hist} jump={(i) => { setHist((h) => { const e = h.stack[i]; setActive(e.t); setView(e.v); if (e.url) setTabs((ts) => ts.map((x) => x.id === e.t ? { ...x, url: e.url, title: e.title } : x)); return { ...h, i }; }); setPop(null); sweep(); }} />}
+        {pop === "trail" && <TrailPop hist={activeTrail} jump={(i) => {
+          const next = applyHistoryTrailJumpState({
+            tabs: tabsRef.current,
+            histories: tabHistories,
+            activeTabId: active,
+            trailStack: activeTrail.stack,
+            index: i,
+          });
+          if (!next) return;
+          setTabHistories(next.histories);
+          setView("newtab");
+          setTabs(next.tabs);
+          setPop(null);
+          sweep();
+        }} />}
 
         {/* command palette */}
         {cmd && <CommandPalette q={cmdQ} setQ={setCmdQ} sel={cmdSel} setSel={setCmdSel} close={() => setCmd(false)} go={go} dev={flags.devmode}
           tabs={tabs} activeId={active} onSwitchTab={(id) => { const t = tabs.find((x) => x.id === id); if (t) selectTab(t); setCmd(false); }}
+          history={flags.sugg ? HISTORY : []} quicks={QUICKS}
           closed={closedRef.current} onReopenAt={reopenAt}
           onHints={() => setHints(true)} onTabSearch={() => setTabSearch(true)} onSide={(k) => setSide(k)}
           onTaskm={() => setTaskm(true)} onCapture={() => setCapture(true)} onFocus={() => setFocusOpen(true)}
           onSiteCtl={() => setPop("site")} onApprovals={() => setPop("approve")}
           onCopy={copyUrl} onReader={toggleReader} onFind={() => setFindOpen(true)} onSplit={() => toggleSplit()}
           onOpenNew={openInNew} onCloseTab={(id) => closeTab(id)} onNewTab={() => { addTab(); setCmd(false); }} shieldOn={flags.adblock}
-          onTheme={toggleTheme} onMark={toggleBookmark} onAI={() => askTuring()} onOrganize={organizeTabs} onTranslate={translatePage} onSpace={() => { const i = spaces.findIndex((s) => s.id === spaceId); switchSpace(spaces[(i + 1) % spaces.length].id); }} onLater={() => saveForLater()} onBoost={boostSite} onLittleWin={() => setLittle({ url: "thorbis.com/notes/scratch" })} onInspector={() => setInspector(true)}
+          onTheme={toggleTheme} onMark={toggleBookmark} onAI={() => askNova()} onOrganize={organizeTabs} onTranslate={translatePage} onSpace={() => { const i = spaces.findIndex((s) => s.id === spaceId); switchSpace(spaces[(i + 1) % spaces.length].id); }} onLater={() => saveForLater()} onBoost={boostSite} onLittleWin={() => setLittle({ url: "thorbis.com/notes/scratch" })} onInspector={() => setInspector(true)}
+          onHardReload={hardReloadTab} onCopyCurl={copyCurl} onClearSiteData={clearSiteData} onPrivateTab={openPrivateTab}
           onNavigate={navigate} onSession={resumeSession} onZenTimer={zenTimer}
           onZen={() => { setZen((v) => !v); setCmd(false); }} onTidy={() => { tidyTabs(); setCmd(false); }}
           layouts={layouts[spaceId] || []} splitOpen={splitId != null} onSaveLayout={saveLayout} onApplyLayout={applyLayout} onForgetLayout={forgetLayout}
@@ -3369,8 +3917,8 @@ export default function Nova() {
       {confirmClose && (
         <div className="modalveil" onClick={() => setConfirmClose(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="mt">Close {tabs.length} tabs?</div>
-            <div className="md">Turing will remember them — you can restore this session from the new tab page.</div>
+            <div className="mt">Close {tabs.length} tab{tabs.length === 1 ? "" : "s"}?</div>
+            <div className="md">Nova will remember them — you can restore this session from the new tab page.</div>
             <div className="mrow" style={{ justifyContent: "flex-end", gap: 8 }}>
               <button className="hclear" onClick={() => setConfirmClose(false)}>Cancel <span className="kbd">ESC</span></button>
               <button className="btn-pri" onClick={closeAllTabs}>Close all <span className="kbd">↵</span></button>
@@ -3413,8 +3961,8 @@ export default function Nova() {
       {selPill && (
         <button className="askpill" style={{ left: selPill.x, top: selPill.y }}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => askTuring(selPill.text)}>
-          <Sparkles size={11} /> Ask Turing
+          onClick={() => askNova(selPill.text)}>
+          <Sparkles size={11} /> Ask Nova
         </button>
       )}
       {(() => { const at = tabs.find((t) => t.audio === "on"); return at && (
@@ -3422,7 +3970,7 @@ export default function Nova() {
           <span className="eq"><i /><i /><i /></span>
           <span className="pt">{(at.label || at.title).slice(0, 26)}</span>
           <button className="ib" style={{ width: 22, height: 22 }} title="Mute"
-            onClick={() => setTabs((ts) => ts.map((x) => x.id === at.id ? { ...x, audio: "muted" } : x))}><VolumeX size={12} /></button>
+            onClick={() => setTabs(toggleTabAudioState(tabsRef.current, at.id).tabs)}><VolumeX size={12} /></button>
         </div>
       ); })()}
       {notice && <div className="toast act">{notice.msg}{(notice.actions || []).map((a) => <button key={a.label} className="undo" onClick={a.fn}>{a.label}</button>)}</div>}
@@ -3434,10 +3982,10 @@ export default function Nova() {
           <div className="backdrop" style={{ position: "absolute", zIndex: 74 }} onClick={() => setCtx(null)} onContextMenu={(e) => { e.preventDefault(); setCtx(null); }} />
           <div className="pop dense" style={{ top: my, left: mx, width: W, zIndex: 75, maxHeight: 520, overflowY: "auto" }}>
             <div style={{ padding: 5 }}>
-              <button className="mitem" onClick={() => { markLoading(t.id); note("Reloading " + (t.label || t.title) + "…"); setCtx(null); }}><RotateCw size={14} /> Reload <span className="r">⌘R</span></button>
+              <button className="mitem" onClick={() => { reloadTab(t.id); note("Reloading " + (t.label || t.title) + "…"); setCtx(null); }}><RotateCw size={14} /> Reload <span className="r">⌘R</span></button>
               <button className="mitem" onClick={() => duplicateTab(t.id)}><Copy size={14} /> Duplicate</button>
               <button className="mitem" onClick={() => { togglePin(t.id); setCtx(null); }}><Pin size={14} /> {t.pin ? "Unpin tab" : "Pin tab"}</button>
-              <button className="mitem" onClick={() => { setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, audio: x.audio === "muted" ? "on" : "muted" } : x)); note(t.audio === "muted" ? "Unmuted" : "Muted"); setCtx(null); }}><Volume2 size={14} /> {t.audio === "muted" ? "Unmute tab" : t.audio ? "Mute tab" : "Mute tab"}</button>
+              <button className="mitem" onClick={() => { const next = toggleTabAudioState(tabsRef.current, t.id); setTabs(next.tabs); note(next.audio === "on" ? "Unmuted" : "Muted"); setCtx(null); }}><Volume2 size={14} /> {t.audio === "muted" ? "Unmute tab" : t.audio ? "Mute tab" : "Mute tab"}</button>
               <div className="msep" />
               <button className="mitem" onClick={() => { setRenameId(t.id); setCtx(null); }}><Sparkles size={14} /> Rename…</button>
               <button className="mitem" onClick={() => saveForLater(t.id)}><BookOpen size={14} /> Save for later</button>
@@ -3447,10 +3995,10 @@ export default function Nova() {
               {!t.group ? (
                 <button className="mitem" onClick={() => groupTab(t.id)}><LayoutGrid size={14} /> New group with this tab</button>
               ) : (
-                <button className="mitem" onClick={() => { setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, group: undefined } : x)); setCtx(null); }}><LayoutGrid size={14} /> Remove from group</button>
+                <button className="mitem" onClick={() => { setTabs(setTabGroupState(tabsRef.current, t.id, null).tabs); setCtx(null); }}><LayoutGrid size={14} /> Remove from group</button>
               )}
               {!t.group && Object.entries(groups).slice(0, 3).map(([gid, g]) => (
-                <button key={gid} className="mitem" onClick={() => { setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, group: gid } : x)); setCtx(null); }}>
+                <button key={gid} className="mitem" onClick={() => { setTabs(setTabGroupState(tabsRef.current, t.id, gid).tabs); setCtx(null); }}>
                   <span style={{ width: 14, display: "grid", placeItems: "center" }}><span style={{ width: 8, height: 8, borderRadius: 4, background: g.color }} /></span> Add to “{g.name}”
                 </button>
               ))}
@@ -3463,10 +4011,10 @@ export default function Nova() {
               <button className="mitem" onClick={(e) => { closeTab(t.id, e); setCtx(null); }} style={t.pin ? { opacity: .45 } : null}><X size={14} /> Close tab {!t.pin && <span className="r">⌘W</span>}</button>
               <button className="mitem" onClick={() => {
                 const keep = t.id; const prev = tabs;
-                const victims = tabs.filter((x) => x.id !== keep && !x.pin);
-                setTabs((ts) => ts.filter((x) => x.id === keep || x.pin));
+                const next = closeOtherTabsState(tabs, keep);
+                setTabs(next.tabs);
                 if (active !== keep) selectTab(t);
-                note("Closed " + victims.length + " tabs", [{ label: "Undo", fn: () => { setTabs(prev); setNotice(null); } }]);
+                note("Closed " + next.victims.length + " tabs", [{ label: "Undo", fn: () => { setTabs(prev); setNotice(null); } }]);
                 setCtx(null);
               }}><X size={14} /> Close other tabs</button>
             </div>
@@ -3484,13 +4032,13 @@ export default function Nova() {
             <div style={{ padding: 5 }}>
               <button className="mitem" disabled={!canBack} style={!canBack ? { opacity: .4 } : null} onClick={() => { canBack && goHist(-1); setPageCtx(null); }}><ArrowLeft size={14} /> Back <span className="r">⌘[</span></button>
               <button className="mitem" disabled={!canFwd} style={!canFwd ? { opacity: .4 } : null} onClick={() => { canFwd && goHist(1); setPageCtx(null); }}><ArrowRight size={14} /> Forward <span className="r">⌘]</span></button>
-              <button className="mitem" onClick={() => { markLoading(active); note("Reloading…"); setPageCtx(null); }}><RotateCw size={14} /> Reload <span className="r">⌘R</span></button>
+              <button className="mitem" onClick={() => { reloadTab(active); note("Reloading…"); setPageCtx(null); }}><RotateCw size={14} /> Reload <span className="r">⌘R</span></button>
               <div className="msep" />
               <button className="mitem" onClick={() => { note("Saved page to Downloads"); setPageCtx(null); }}><Download size={14} /> Save page as…</button>
               <button className="mitem" onClick={() => { note("Print dialog — concept"); setPageCtx(null); }}><FileText size={14} /> Print…</button>
               <button className="mitem" onClick={() => { note("URL copied"); setPageCtx(null); }}><Copy size={14} /> Copy page URL <span className="r">⇧⌘C</span></button>
               <div className="msep" />
-              <button className="mitem" onClick={() => { setAi(true); setPageCtx(null); }}><Sparkles size={14} /> Ask Turing about this page <span className="r">⌘E</span></button>
+              <button className="mitem" onClick={() => { setAi(true); setPageCtx(null); }}><Sparkles size={14} /> Ask Nova about this page <span className="r">⌘E</span></button>
               <button className="mitem" onClick={() => { translatePage(); setPageCtx(null); }}><Globe size={14} /> Translate page</button>
               <button className="mitem" onClick={() => { setPageCtx(null); setPop("boost"); }}><Palette size={14} /> Boost this site…</button>
               {flags.devmode && <><div className="msep" />
@@ -3529,10 +4077,10 @@ export default function Nova() {
             <div className="dropcue" ref={cueRef} aria-hidden />
             {hidTabs.length > 0 && (
               <button className="ovf" onClick={() => setTabSearch(true)} title={hidTabs.length + " more tabs · ⇧⌘A"}>
-                <ChevronDown size={13} /><span className="mono">{hidTabs.length}</span>
+                <ChevronDown size={12} /><span className="mono">{hidTabs.length}</span>
               </button>
             )}
-            <button className="newtab" onClick={addTab} aria-label="New tab"><Plus size={15} /></button>
+            <button className="newtab" onClick={addTab} aria-label="New tab"><Plus size={16} /></button>
           </div>
         </div>
       )}
@@ -3570,17 +4118,8 @@ function siteBrand(d) {
 }
 const LIVE_HOSTS = { "wikipedia.org": 1, "en.wikipedia.org": 1, "www.wikipedia.org": 1, "example.com": 1 };
 function liveSrc(url) {
-  const d = url.split("/")[0];
-  if (LIVE_HOSTS[d]) {
-    const path = url.slice(d.length);
-    const host = d === "wikipedia.org" ? "en.wikipedia.org" : d;
-    return "https://" + host + (path || (host === "en.wikipedia.org" ? "/wiki/Web_browser" : "/"));
-  }
-  if (d.includes("youtube.com")) {
-    const m = url.match(/[?&]v=([A-Za-z0-9_-]{11})/);
-    if (m) return "https://www.youtube-nocookie.com/embed/" + m[1] + "?autoplay=0";
-  }
-  return null;
+  const target = resolveBrowserLoadTarget(url, { liveFrameHosts: LIVE_HOSTS });
+  return target.mode === "live-frame" || target.mode === "live-embed" ? target.renderHref : null;
 }
 const FICTIONAL = { "turing.app": 1, "docs.turing.app": 1 };
 // Off by default: thum.io renders pages server-side and can take tens of seconds,
@@ -3589,7 +4128,7 @@ const FICTIONAL = { "turing.app": 1, "docs.turing.app": 1 };
 const LIVE_SNAPSHOTS = false;
 // Favicons are small and fail fast, so they stay on. Set to false for a fully
 // offline shell (tabs fall back to the lettered brand tiles).
-const REMOTE_FAVICONS = true;
+const REMOTE_FAVICONS = false;
 function shotSrc(url) {
   if (!LIVE_SNAPSHOTS) return null;
   const d = url.split("/")[0];
@@ -3601,15 +4140,49 @@ function shotSrc(url) {
 }
 const ESSAY = "The best interface is the one you stop noticing. Every pixel of chrome is a small tax on attention, and the browsers we love most are the ones that learned to disappear when the page deserves the room.";
 
-const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onAsk, boost, translated, onShowOriginal, onLittle }) {
+const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onAsk, boost, translated, onShowOriginal, onLittle, onBrowserLoad }) {
   const d = tab.url.split("/")[0];
   const brand = siteBrand(d);
-  const live = liveSrc(tab.url);
-  const snap = liveSrc(tab.url) ? null : shotSrc(tab.url);
+  const liveTarget = resolveBrowserLoadTarget(tab, { liveFrameHosts: LIVE_HOSTS });
+  const live = liveTarget.mode === "live-frame" || liveTarget.mode === "live-embed" ? liveTarget.renderHref : null;
+  const snap = live ? null : shotSrc(tab.url);
+  const loadStartRef = useRef(typeof performance !== "undefined" ? performance.now() : 0);
+  const loadReportedRef = useRef(false);
+  const reportLoad = useCallback((action, detail = {}) => {
+    if ((action === "finish" || action === "fail") && loadReportedRef.current) return;
+    if (action === "finish" || action === "fail") loadReportedRef.current = true;
+    const now = typeof performance !== "undefined" ? performance.now() : loadStartRef.current;
+    onBrowserLoad && onBrowserLoad(action, tab, {
+      durationMs: Number((now - loadStartRef.current).toFixed(2)),
+      ...detail,
+    });
+  }, [onBrowserLoad, tab]);
   const [lo, setLo] = useState(false);
-  useEffect(() => { setLo(false); }, [live]);
+  const [frameErr, setFrameErr] = useState(null);
+  const [frameRetry, setFrameRetry] = useState(0);
+  useEffect(() => {
+    loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+    loadReportedRef.current = false;
+    setLo(false);
+    setFrameErr(null);
+  }, [live, frameRetry, tab.id, tab.url]);
+  useEffect(() => {
+    if (!live || reader || lo) return;
+    const timer = setTimeout(() => {
+      setFrameErr((current) => current || {
+        code: "frame-timeout",
+        message: "The page did not present inside the embedded browser surface in time.",
+      });
+      reportLoad("fail", { status: "error", lifecycle: "attached", errorCode: "frame-timeout" });
+    }, 9000);
+    return () => clearTimeout(timer);
+  }, [live, lo, reader, reportLoad]);
   const [shot, setShot] = useState({ st: "load", n: 0 });
-  useEffect(() => { setShot({ st: "load", n: 0 }); }, [snap]);
+  useEffect(() => {
+    loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+    loadReportedRef.current = false;
+    setShot({ st: "load", n: 0 });
+  }, [snap, tab.id, tab.url]);
   const [hoverLink, setHoverLink] = useState(null);
   const lastY = useRef(0);
   const ref = useRef(null);
@@ -3635,6 +4208,56 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
   });
   const Ava = ({ t, c }) => <span className="ava" style={{ background: c }}>{t}</span>;
 
+  useEffect(() => {
+    if (liveTarget.mode !== "blocked") return;
+    const frame = requestAnimationFrame(() => reportLoad("fail", {
+      status: "blocked",
+      lifecycle: "blocked",
+      errorCode: liveTarget.blockedReason || "shield",
+    }));
+    return () => cancelAnimationFrame(frame);
+  }, [liveTarget.blockedReason, liveTarget.mode, reportLoad]);
+
+  useEffect(() => {
+    if (reader || (liveTarget.internal && liveTarget.mode !== "blocked" && !live && !snap)) {
+      const frame = requestAnimationFrame(() => reportLoad("finish", { status: "complete", lifecycle: "attached" }));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [liveTarget.internal, liveTarget.mode, reader, live, snap, reportLoad]);
+
+  useEffect(() => {
+    if (reader || live || snap || liveTarget.internal) return;
+    const frame = requestAnimationFrame(() => reportLoad("fail", {
+      status: "error",
+      lifecycle: "attached",
+      errorCode: liveTarget.mode,
+    }));
+    return () => cancelAnimationFrame(frame);
+  }, [liveTarget.internal, liveTarget.mode, reader, live, snap, reportLoad]);
+
+  if (liveTarget.mode === "blocked") return (
+    <div className="scroll" style={{ overflow: "hidden" }}>
+      <div className={"wp" + (boost ? " boost" : "")} style={{ height: "100%", display: "flex", flexDirection: "column", "--bc": boost || brand.c, boxShadow: boost ? "inset 0 3px 0 " + boost : undefined }}>
+        <div className="live-wrap">
+          <div className="live-error">
+            <div className="box">
+              <div className="t">Nova Shield blocked this load</div>
+              <div className="d">This address matched the built-in ad and tracker filter before the browser opened a network surface.</div>
+              <div className="meta">
+                <span>Domain</span><b>{liveTarget.origin || d}</b>
+                <span>Mode</span><b>{liveTarget.mode}</b>
+                <span>Category</span><b>{liveTarget.blockedCategory || "tracker"}</b>
+                <span>Reason</span><b>{liveTarget.blockedReason || "shield"}</b>
+              </div>
+              <button onClick={() => reportLoad("fail", { status: "blocked", lifecycle: "blocked", errorCode: liveTarget.blockedReason || "shield" })}>Report blocked load</button>
+            </div>
+          </div>
+          <span className="live-tag">SHIELD</span>
+        </div>
+      </div>
+    </div>
+  );
+
   if (reader) return (
     <div className="scroll" ref={ref} onScroll={onScroll}>
       <div className="wp reader" style={{ minHeight: "140%", zoom }}>
@@ -3658,10 +4281,52 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
           <div className="trbar"><Globe size={12} /> Translated to English<button onClick={onShowOriginal}>Show original</button></div>
         )}
         <div className="live-wrap">
-          {!lo && <div className="live-load"><i className="tspin" /> Loading live page — {d}</div>}
-          <iframe className="live-fr" key={live} src={live} title={d} onLoad={() => setLo(true)}
+          {!lo && !frameErr && <div className="live-load"><i className="tspin" /> Loading live page — {d}</div>}
+          <iframe className="live-fr" key={live + "#" + frameRetry} src={live} title={d} onLoad={() => { setLo(true); setFrameErr(null); reportLoad("finish", { status: "complete", lifecycle: "attached" }); }}
+            onError={() => { setFrameErr({ code: "frame-error", message: "The embedded browser surface reported a load error." }); reportLoad("fail", { status: "error", lifecycle: "attached", errorCode: "frame-error" }); }}
             sandbox="allow-scripts allow-same-origin allow-popups allow-forms" referrerPolicy="no-referrer" />
+          {frameErr && (
+            <div className="live-error">
+              <div className="box">
+                <div className="t">This site did not render in the embedded page surface</div>
+                <div className="d">Nova attempted a real network load. Some sites block embedded browser surfaces with frame policy or require a native engine attachment.</div>
+                <div className="meta">
+                  <span>Domain</span><b>{liveTarget.origin || d}</b>
+                  <span>Mode</span><b>{liveTarget.mode}</b>
+                  <span>Target</span><b title={liveTarget.href || live}>{liveTarget.href || live}</b>
+                  <span>Reason</span><b>{frameErr.code}</b>
+                </div>
+                <button onClick={() => { setFrameErr(null); setLo(false); loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0; setFrameRetry((n) => n + 1); }}>Retry</button>
+              </div>
+            </div>
+          )}
           <span className="live-tag">LIVE</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (!liveTarget.internal && !live && !snap && !reader) return (
+    <div className="scroll" style={{ overflow: "hidden" }}>
+      <div className={"wp" + (boost ? " boost" : "")} style={{ height: "100%", display: "flex", flexDirection: "column", "--bc": boost || brand.c, boxShadow: boost ? "inset 0 3px 0 " + boost : undefined }}>
+        {translated && (
+          <div className="trbar"><Globe size={12} /> Translated to English<button onClick={onShowOriginal}>Show original</button></div>
+        )}
+        <div className="live-wrap">
+          <div className="live-error">
+            <div className="box">
+              <div className="t">Native browser surface required</div>
+              <div className="d">Nova resolved this tab to a real website and issued a browser load command, but this development shell cannot safely present this domain inside a sandboxed iframe.</div>
+              <div className="meta">
+                <span>Domain</span><b>{liveTarget.origin || d}</b>
+                <span>Mode</span><b>{liveTarget.mode}</b>
+                <span>Target</span><b title={liveTarget.href || tab.url}>{liveTarget.href || tab.url}</b>
+                <span>Status</span><b>Waiting for native engine attachment</b>
+              </div>
+              <button onClick={() => reportLoad("fail", { status: "error", lifecycle: "attached", errorCode: liveTarget.mode })}>Retry load command</button>
+            </div>
+          </div>
+          <span className="live-tag">REAL</span>
         </div>
       </div>
     </div>
@@ -3685,8 +4350,12 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
           </div>
         )}
         <img className="shot-img" key={snap + shot.n} src={snap} alt={d} style={{ zoom, opacity: shot.st === "ok" ? 1 : 0 }}
-          onLoad={(e) => { const w = e.target.naturalWidth; if (w < 600 && shot.n < 2) setTimeout(() => setShot((s) => ({ st: "load", n: s.n + 1 })), 2200); else setShot((s) => ({ ...s, st: "ok" })); }}
-          onError={() => setShot((s) => s.n < 2 ? { st: "load", n: s.n + 1 } : { ...s, st: "err" })} />
+          onLoad={(e) => { const w = e.target.naturalWidth; if (w < 600 && shot.n < 2) setTimeout(() => setShot((s) => ({ st: "load", n: s.n + 1 })), 2200); else { setShot((s) => ({ ...s, st: "ok" })); reportLoad("finish", { status: "complete", lifecycle: "attached" }); } }}
+          onError={() => setShot((s) => {
+            if (s.n < 2) return { st: "load", n: s.n + 1 };
+            reportLoad("fail", { status: "error", lifecycle: "attached", errorCode: "snapshot-error" });
+            return { ...s, st: "err" };
+          })} />
       </div>
     </div>
   );
@@ -3700,7 +4369,7 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
       </div>
       <div className="sm-wrap" style={{ maxWidth: 760, margin: 0, paddingTop: 10 }}>
         <div style={{ fontSize: 11.5, color: "#8b8fa0", padding: "8px 0" }}>About 2,140,000 results (0.31 seconds)</div>
-        {[["turing.app", "Turing — the open project browser", "Projects instead of tabs, a Time Machine for every workspace state, and agents that carry typed powers only. Import from any browser in one step."],
+        {[["turing.app", "Nova — the open project browser", "Projects instead of tabs, a Time Machine for every workspace state, and agents that carry typed powers only. Import from any browser in one step."],
           ["en.wikipedia.org", q.charAt(0).toUpperCase() + q.slice(1) + " — Wikipedia", "Overview, history, and technical background. Includes references, related concepts, and further reading curated by contributors."],
           ["news.ycombinator.com", q + " | Hacker News", "247 points · 118 comments — practitioners debate trade-offs, share benchmarks, and link three follow-up write-ups worth the click."],
           ["docs.turing.app", q + " — official documentation", "Step-by-step guides with worked examples, an API reference, and migration notes for teams switching mid-project."]].map(([u, t, ds]) => (
@@ -4020,7 +4689,7 @@ function NewTab({ heroFocus, setHeroFocus, dev, onNavigate, restore, onDirty, re
         {restore && (
           <div className="banner">
             <RefreshCw size={13} />
-            <span>Restore {restore.n} tabs from last time?</span>
+            <span>Restore {restore.n} tab{restore.n === 1 ? "" : "s"} from last time?</span>
             <button className="undo" onClick={restore.go}>Restore</button>
             <button className="dm" onClick={restore.dismiss}>Dismiss</button>
           </div>
@@ -4056,7 +4725,7 @@ function NewTab({ heroFocus, setHeroFocus, dev, onNavigate, restore, onDirty, re
               <div key={r.u} className="rl-row">
                 <button className="rl-t" onClick={() => onOpenRead(r.u)}>{r.t}</button>
                 <span className="rl-u mono">{r.u.split("/")[0]}</span>
-                <button className="xc" style={{ opacity: .6 }} onClick={() => onDropRead(r.u)}><X size={11} /></button>
+                <button className="xc" style={{ opacity: .6 }} aria-label="Remove from reading list" onClick={() => onDropRead(r.u)}><X size={11} /></button>
               </div>
             ))}
           </div>
@@ -4117,11 +4786,12 @@ const SET_NAV = [
   { g: "Protection", items: [["privacy", "Privacy & security", Shield], ["shields", "Ad blocker & shields", Ban], ["cookies", "Cookies & site data", Cookie]] },
   { g: "System", items: [["workspace", "Workspace & export", FileText], ["performance", "Performance", Gauge], ["a11y", "Accessibility", Eye], ["migrate", "Import from another browser", Download], ["downloads", "Downloads", Download], ["developer", "Developer", Terminal]] },
   { g: "You", items: [["passwords", "Passwords", KeyRound], ["autofill", "Autofill & cards", Key], ["extensions", "Extensions", Puzzle], ["search", "Search engine", Search]] },
-  { g: "", items: [["about", "About Turing", Circle]] },
+  { g: "", items: [["about", "About Nova", Circle]] },
 ];
 
-function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale, setTextScale, theme, setTheme, studio, landing, setLanding, vault, setVault, vaultLocked, setVaultLocked, note, go, tabs, spaces, spaceId, reading, notesBySpace, layouts, sched, setSched, onRunSchedule, agentLog, setAgentLog, agentCaps, setAgentCaps, watches, setWatches, conns, setConns }) {
+function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale, setTextScale, theme, setTheme, studio, landing, setLanding, vault, setVault, vaultLocked, setVaultLocked, note, go, tabs, spaces, spaceId, reading, notesBySpace, layouts, sched, setSched, shellData, onRunSchedule, agentLog, setAgentLog, agentCaps, setAgentCaps, watches, setWatches, conns, setConns }) {
   const [navQ, setNavQ] = useState("");
+  const filteredNav = useMemo(() => filterSettingsNavigation(SET_NAV, navQ), [navQ]);
   return (
     <div className="scroll">
       <div className="page">
@@ -4131,9 +4801,8 @@ function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale
             <Search size={13} color="var(--tx3)" />
             <input placeholder="Search settings" value={navQ} onChange={(e) => setNavQ(e.target.value)} />
           </div>
-          {SET_NAV.map((grp, gi) => {
-            const items = grp.items.filter(([, label]) => !navQ || label.toLowerCase().includes(navQ.toLowerCase()));
-            if (!items.length) return null;
+          {filteredNav.map((grp, gi) => {
+            const items = grp.items;
             return (
             <div key={gi}>
               {grp.g && <div className="grp">{grp.g}</div>}
@@ -4142,7 +4811,7 @@ function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale
               ))}
             </div>
           ); })}
-          {navQ && SET_NAV.every((g) => g.items.every(([, l]) => !l.toLowerCase().includes(navQ.toLowerCase()))) &&
+          {navQ && filteredNav.length === 0 &&
             <div className="pnav-none">No settings match “{navQ}”</div>}
         </nav>
         <div className="pbody">
@@ -4161,7 +4830,7 @@ function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale
           {sec === "downloads" && <DownloadsSettings flags={flags} toggle={toggle} note={note} />}
           {sec === "a11y" && <A11ySec flags={flags} toggle={toggle} />}
           {sec === "migrate" && <MigrationPage note={() => {}} />}
-          {sec === "developer" && <DeveloperSec flags={flags} toggle={toggle} />}
+          {sec === "developer" && <DeveloperSec flags={flags} toggle={toggle} shellData={shellData} />}
           {sec === "extensions" && <ExtensionsInline />}
         </div>
       </div>
@@ -4169,7 +4838,18 @@ function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale
   );
 }
 
-function DeveloperSec({ flags, toggle }) {
+function DeveloperSec({ flags, toggle, shellData }) {
+  const panel = useMemo(() => buildDeveloperTestPanel(shellData, { devmode: flags.devmode }), [shellData, flags.devmode]);
+  const settingsSummary = useMemo(() => buildSettingsRuntimeSummary(
+    flags,
+    shellData,
+    typeof window !== "undefined" ? window.__TURING_RUNTIME__ : null,
+  ), [flags, shellData]);
+  const testIcon = (category) => category === "security" ? <ShieldCheck size={15} /> : category === "performance" ? <Gauge size={15} /> : <Check size={15} />;
+  const runAction = useCallback((action) => {
+    if (!action) return;
+    emitEngineCommand(action.type, action.payload || {});
+  }, []);
   return (
     <>
       <div className="ptitle">Developer</div>
@@ -4182,7 +4862,50 @@ function DeveloperSec({ flags, toggle }) {
           <Row icon={<Gauge size={15} />} title="Open the inspector" desc="Web vitals, network requests, security report, and console.">
             <span className="val">{flags.devmode ? "⌥⌘I" : "Turn on Developer mode"}</span>
           </Row>
+          <Row icon={<Activity size={15} />} title="Reloadable shell data" desc={`Live data status: ${settingsSummary.liveDataStatus}. Use npm run dev:data --prefix apps/nova-shell while launched with live data to update this panel without rebundling.`}>
+            <span className="val">{settingsSummary.dataUpdated}</span>
+          </Row>
+          <Row icon={<Check size={15} />} title="Latest test run" desc={panel.latestRunLabel}>
+            <span className="val">{panel.summary.text}</span>
+            {flags.devmode && <button className="hclear" style={{ height: 26 }} onClick={() => runAction(panel.runAllAction)}>Run all</button>}
+          </Row>
         </div>
+      </div>
+      <div className="sect">
+        <div className="sect-h">Testing catalog</div>
+        {!flags.devmode ? (
+          <div className="card">
+            <Row icon={<ShieldAlert size={15} />} title="Developer-only access" desc="Turn on Developer mode to reveal performance, security, and UI test coverage.">
+              <span className="val">locked</span>
+            </Row>
+          </div>
+        ) : (
+          <div className="card">
+            {panel.visibleCategories.length === 0 && (
+              <Row icon={<Activity size={15} />} title="No test catalog loaded" desc="shell-data.json has not loaded yet.">
+                <span className="val">waiting</span>
+              </Row>
+            )}
+            {panel.visibleCategories.map((category) => (
+              <div key={category.id}>
+                <div className="sect-h" style={{ padding: "12px 0 4px", textTransform: "capitalize", display: "flex", alignItems: "center", gap: 10 }}>
+                  <span>{category.id}</span>
+                  <span className="mono" style={{ color: "var(--tx2)", marginLeft: "auto", textTransform: "none" }}>{category.summary.text}{category.summary.detail ? " - " + category.summary.detail : ""}</span>
+                  <button className="hclear" style={{ height: 24, fontSize: 11 }} onClick={() => runAction(category.runAction)}>Run category</button>
+                </div>
+                {category.tests.map((item) => (
+                  <Row key={item.id} icon={testIcon(category.id)} title={item.label} desc={`${item.target} - ${item.command}`}>
+                    <span className="tmet">
+                      <span className="val mono">{item.statusText}</span>
+                      {(item.metricBadges || []).map((badge) => <span key={badge} className="mb mono">{badge}</span>)}
+                    </span>
+                    <button className="hclear" style={{ height: 24, fontSize: 11 }} onClick={() => runAction(item.runAction)}>Run</button>
+                  </Row>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </>
   );
@@ -4194,7 +4917,7 @@ function PrivacySec({ flags, toggle }) {
   return (
     <>
       <div className="ptitle">Privacy & security</div>
-      <div className="psub">Turing hardens every connection and keeps your browsing yours. These are the defaults for a concept — tuned aggressive.</div>
+      <div className="psub">Nova hardens every connection and keeps your browsing yours. These are the defaults for a concept — tuned aggressive.</div>
       <div className="sect">
         <div className="sect-h">Connection</div>
         <div className="card">
@@ -4206,7 +4929,7 @@ function PrivacySec({ flags, toggle }) {
       <div className="sect">
         <div className="sect-h">Tracking</div>
         <div className="card">
-          <Row icon={<Ban size={16} />} title="Send “Do Not Track” request" desc="Ask sites not to track you. Turing also enforces this on its own."><SW k="dnt" flags={flags} toggle={toggle} /></Row>
+          <Row icon={<Ban size={16} />} title="Send “Do Not Track” request" desc="Ask sites not to track you. Nova also enforces this on its own."><SW k="dnt" flags={flags} toggle={toggle} /></Row>
           <Row icon={<Fingerprint size={16} />} title="Fingerprint protection" desc="Randomize the signals sites use to identify your device."><SW k="fingerprint" flags={flags} toggle={toggle} /></Row>
           <Row icon={<Cookie size={16} />} title="Block third-party cookies" desc="Stop cross-site cookies from following you around the web."><SW k="block3p" flags={flags} toggle={toggle} /></Row>
         </div>
@@ -4264,7 +4987,7 @@ function CookiesSec({ flags, toggle }) {
         <div className="sect-h">Default behavior</div>
         <div className="card">
           <Row icon={<Cookie size={16} />} title="Block third-party cookies" desc="Recommended. First-party cookies still work so you stay logged in."><SW k="block3p" flags={flags} toggle={toggle} /></Row>
-          <Row icon={<Trash2 size={16} />} title="Clear cookies when Turing closes" desc="Keep exceptions for sites you choose."><SW k="clearCookies" flags={flags} toggle={toggle} /></Row>
+          <Row icon={<Trash2 size={16} />} title="Clear cookies when Nova closes" desc="Keep exceptions for sites you choose."><SW k="clearCookies" flags={flags} toggle={toggle} /></Row>
         </div>
       </div>
       <div className="sect">
@@ -4278,7 +5001,7 @@ function CookiesSec({ flags, toggle }) {
               <div className="ico" style={{ color: c.secure ? "var(--good)" : "var(--tx3)" }}>
                 {c.secure ? <Lock size={14} /> : <Globe size={14} />}
               </div>
-              <div className="meta"><div className="t mono">{c.name}</div><div className="d">{c.count} cookies · {c.size}</div></div>
+              <div className="meta"><div className="t mono">{c.name}</div><div className="d">{c.count} cookie{c.count === 1 ? "" : "s"} · {c.size}</div></div>
               <span className={"tag " + (c.type === "First-party" ? "on" : "off")}>{c.type}</span>
               <button className="ib" style={{ width: 28, height: 28 }}><Trash2 size={14} /></button>
             </div>
@@ -4319,7 +5042,7 @@ function PerformanceSec({ flags, toggle }) {
   );
 }
 
-function ThemeStudio({ themeId, applyPreset, customVars, setCustomVars, fontSans, setFontSans, fontMono, setFontMono, density, setDensity, radius, setRadius, note }) {
+function ThemeStudio({ themeId, applyPreset, customVars, setCustomVars, fontSans, setFontSans, fontMono, setFontMono, density, setDensity, chromeLayout, setChromeLayout, radius, setRadius, note }) {
   const [json, setJson] = useState("");
   const [err, setErr] = useState(false);
   const effective = { "--ac": customVars["--ac"] || "#2e8dff", ...THEMES.find((t) => t.id === themeId)?.vars, ...customVars };
@@ -4357,6 +5080,9 @@ function ThemeStudio({ themeId, applyPreset, customVars, setCustomVars, fontSans
           </Row>
           <Row icon={<Terminal size={16} />} title="Mono font" desc="URLs, numbers, and anything that must line up.">
             <div className="seg">{FONTS_MONO.map(([n, stack]) => <button key={n} className={fontMono === stack ? "on" : ""} onClick={() => setFontMono(stack)}>{n}</button>)}</div>
+          </Row>
+          <Row icon={<Columns2 size={16} />} title="Toolbar layout" desc="Normal keeps the address bar on its own row beneath the tabs. Minimalist folds it into the active tab.">
+            <div className="seg">{[["normal", "Normal"], ["minimal", "Minimalist"]].map(([v, l]) => <button key={v} className={chromeLayout === v ? "on" : ""} onClick={() => setChromeLayout(v)}>{l}</button>)}</div>
           </Row>
           <Row icon={<LayoutGrid size={16} />} title="Density" desc="Compact tightens the bar and chips for small screens or maximal tabs.">
             <div className="seg">{["cozy", "compact"].map((d) => <button key={d} className={density === d ? "on" : ""} onClick={() => setDensity(d)}>{d[0].toUpperCase() + d.slice(1)}</button>)}</div>
@@ -4398,7 +5124,7 @@ function AppearanceSec({ tabPos, setTabPos, flags, toggle, textScale, setTextSca
           </Row>
           {landing.mode === "url" && (
             <Row icon={<Globe size={16} />} title="Homepage" desc="Every new tab in this project opens here.">
-              <input className="hp-in mono" value={landing.url} onChange={(e) => setLanding((l) => ({ ...l, url: e.target.value }))} placeholder="linear.app/team" />
+              <input className="hp-in mono" aria-label="Homepage URL" value={landing.url} onChange={(e) => setLanding((l) => ({ ...l, url: e.target.value }))} placeholder="linear.app/team" />
             </Row>
           )}
         </div>
@@ -4532,12 +5258,12 @@ function AboutSec() {
   ];
   return (
     <>
-      <div className="ptitle">About Turing</div>
+      <div className="ptitle">About Nova</div>
       <div className="psub">The open project browser — for people and agents.</div>
       <div className="card ab-hero">
         <div className="glyph" style={{ width: 54, height: 54, borderRadius: "var(--r-lg)", flex: "none" }}><Sparkles size={26} color="#fff" /></div>
         <div style={{ minWidth: 0 }}>
-          <div className="ab-name">Turing <span className="beta">CONCEPT</span></div>
+          <div className="ab-name">Nova <span className="beta">CONCEPT</span></div>
           <div className="ab-tag">It remembers the work, explains the cost, and keeps you in control.</div>
           <div className="ab-chips">
             {["v0.1.0", "Chromium 126", "React shell", "open .turing format"].map((c) => <span key={c} className="ab-chip mono">{c}</span>)}
@@ -4546,7 +5272,7 @@ function AboutSec() {
         </div>
       </div>
       <div className="sect" style={{ marginTop: 24 }}>
-        <div className="sect-h">What makes it Turing</div>
+        <div className="sect-h">What makes it Nova</div>
         <div className="ab-grid">
           {PILLARS.map(([t, d]) => (
             <div key={t} className="ab-cell"><div className="t">{t}</div><div className="d">{d}</div></div>
@@ -4572,30 +5298,21 @@ function DownloadsSettings({ flags, toggle, note }) {
 function ExtensionsInline() { return <ExtensionsPage embedded />; }
 
 /* ---------- History page (virtualized) ---------- */
-function HistoryPage({ entries = HISTORY, onDel, note }) {
+function HistoryPage({ entries = HISTORY, onDel, onBulkDel, note }) {
   const [q, setQ] = useState("");
   const [range, setRange] = useState("all");
   const [focus, setFocus] = useState(false);
   const [cleared, setCleared] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [sel, setSel] = useState(() => new Set());
-  const toggleSel = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const toggleSel = useCallback((id) => setSel((s) => toggleHistorySelection(s, id)), []);
   const ref = useRef(null);
   const ROW = 52;
 
-  const list = useMemo(() => {
-    const ql = q.trim().toLowerCase();
-    if (cleared) return [];
-    return entries.filter((h) => {
-      if (range === "today" && h.day !== "Today") return false;
-      if (range === "week" && !["Today", "Yesterday", "Mon, Jul 13", "Sun, Jul 12", "Sat, Jul 11"].includes(h.day)) return false;
-      if (!ql) return true;
-      return h.t.toLowerCase().includes(ql) || h.u.toLowerCase().includes(ql);
-    });
-  }, [entries, q, range, cleared]);
+  const list = useMemo(() => filterHistoryEntries(entries, { query: q, range, cleared }), [entries, q, range, cleared]);
 
   const { start, end, pad } = useVirtual(ref, ROW, list.length);
-  const slice = list.slice(start, end);
+  const slice = virtualSlice(list, { start, end });
   const empty = list.length === 0;
 
   return (
@@ -4620,7 +5337,7 @@ function HistoryPage({ entries = HISTORY, onDel, note }) {
                 onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
             </div>
             <div className="chips">
-              {[["all", "All"], ["today", "Today"], ["week", "This week"]].map(([id, l]) => (
+              {HISTORY_RANGE_OPTIONS.map(([id, l]) => (
                 <button key={id} className={"chip" + (range === id ? " on" : "")} onClick={() => setRange(id)}>{l}</button>
               ))}
             </div>
@@ -4635,7 +5352,7 @@ function HistoryPage({ entries = HISTORY, onDel, note }) {
                   {slice.map((item, i) => (
                     <HRow key={item.id} item={item} y={(start + i) * ROW} onDel={onDel}
                       selected={sel.has(item.id)} onSel={toggleSel}
-                      dayTag={(start + i) === 0 || list[start + i - 1].day !== item.day ? item.day.replace(/^\w+, /, "") : ""} />
+                      dayTag={historyDayTag(list, start + i)} />
                   ))}
                 </div>
               )}
@@ -4649,7 +5366,7 @@ function HistoryPage({ entries = HISTORY, onDel, note }) {
           <span className="n">{sel.size} selected</span>
           <button className="hclear" onClick={() => { note && note("Opened " + sel.size + " pages in new tabs"); setSel(new Set()); }}>Open all</button>
           <button className="hclear" onClick={() => { note && note(sel.size + " links copied"); setSel(new Set()); }}>Copy links</button>
-          <button className="hclear" style={{ color: "var(--bad)" }} onClick={() => { const ids = [...sel]; ids.forEach(onDel); note && note("Removed " + ids.length + " entries"); setSel(new Set()); }}>Remove</button>
+          <button className="hclear" style={{ color: "var(--bad)" }} onClick={() => { const ids = [...sel]; onBulkDel ? onBulkDel(ids) : ids.forEach(onDel); note && note("Removed " + ids.length + " entries"); setSel(new Set()); }}>Remove</button>
           <button className="x" onClick={() => setSel(new Set())}><X size={13} /></button>
         </div>
       )}
@@ -4660,41 +5377,68 @@ function HistoryPage({ entries = HISTORY, onDel, note }) {
 /* ---------- Extensions page ---------- */
 function ExtensionsPage({ embedded, note }) {
   const [ext, setExt] = useState(EXTENSIONS);
-  const flip = (i) => setExt((e) => e.map((x, j) => (j === i ? { ...x, on: !x.on } : x)));
+  const view = buildExtensionsView(ext);
+  const flip = (extension) => {
+    const command = buildExtensionToggleCommand(extension, !extension.enabled);
+    emitEngineCommand(command.commandType, command.payload);
+    setExt((items) => toggleExtensionState(items, extension.id).extensions);
+    note && note(extension.name + (extension.enabled ? " disabled" : " enabled"));
+  };
+  const remove = (extension) => {
+    const command = buildExtensionRemoveCommand(extension);
+    emitEngineCommand(command.commandType, command.payload);
+    const removed = removeExtensionState(ext, extension.id);
+    setExt(removed.extensions);
+    note && note(removed.changed ? "Removed " + extension.name : "Built-in extensions cannot be removed");
+  };
+  const addLocal = () => {
+    const created = createExtensionState(ext, { id: "local-extension-" + Date.now(), name: "Local extension", enabled: false, source: "local" });
+    const command = buildExtensionInstallCommand(created.extension);
+    emitEngineCommand(command.commandType, command.payload);
+    setExt(created.extensions);
+    note && note("Extension added - review permissions before enabling");
+  };
+  const openStore = () => {
+    const command = buildExtensionStoreCommand("");
+    emitEngineCommand(command.commandType, command.payload);
+    note && note("The extension store opens here");
+  };
   const body = (
     <>
-      <div className="psub" style={{ marginTop: 4 }}>{ext.filter((e) => e.on).length} of {ext.length} enabled · each runs in an isolated sandbox.</div>
+      <div className="psub" style={{ marginTop: 4 }}>{view.headline} · each runs in an isolated sandbox.</div>
       <div className="exgrid">
-        {ext.map((e, i) => (
-          <div className="ex" key={e.nm}>
+        {view.rows.map((e) => {
+          const I = EXTENSION_ICONS[e.icon] || Blocks;
+          return (
+          <div className="ex" key={e.id}>
             <div className="ex-h">
-              <div className="logo"><e.icon size={18} /></div>
+              <div className="logo"><I size={18} /></div>
               <div style={{ flex: 1 }}>
-                <div className="nm">{e.nm} {e.built && <span className="tag on" style={{ marginLeft: 4 }}>BUILT-IN</span>}</div>
+                <div className="nm">{e.name} {e.builtIn && <span className="tag on" style={{ marginLeft: 4 }}>BUILT-IN</span>}</div>
                 <div className="by">by {e.by}</div>
               </div>
-              <Toggle on={e.on} onClick={() => flip(i)} />
+              <Toggle on={e.enabled} onClick={() => flip(e)} />
             </div>
-            <div className="desc">{e.desc}</div>
-            <div className="ex-meta mono">v{e.ver} · {e.sz}</div>
+            <div className="desc">{e.description}</div>
+            <div className="ex-meta mono">v{e.version} · {e.sizeMb.toFixed(1)} MB</div>
             <div className="ex-f">
-              <span className="perm"><Eye size={13} /> {e.perms}</span>
+              <span className="perm"><Eye size={13} /> {e.permissions}</span>
               <div style={{ display: "flex", gap: 4 }}>
-                <button className="ib" style={{ width: 28, height: 28 }}><Settings size={14} /></button>
-                {!e.built && <button className="ib" style={{ width: 28, height: 28 }}><Trash2 size={14} /></button>}
+                <button className="ib" style={{ width: 28, height: 28 }} onClick={() => note && note("Settings opened for " + e.name)}><Settings size={14} /></button>
+                {!e.builtIn && <button className="ib" style={{ width: 28, height: 28 }} onClick={() => remove(e)}><Trash2 size={14} /></button>}
               </div>
             </div>
           </div>
-        ))}
+        );})}
       </div>
     </>
   );
   if (embedded) return body;
   return (
     <div className="scroll">
-      <PageHeader icon={Puzzle} title="Extensions" chip={ext.filter((e) => e.on).length + " of " + ext.length + " on"} maxW={900}>
-        <button className="hclear" onClick={() => note && note("The extension store opens here — concept")}><Blocks size={13} style={{ marginRight: 6, verticalAlign: -2 }} />Browse store</button>
-        <button className="btn-pri" style={{ height: 28 }} onClick={() => note && note("Drop a .crx or pick from the store — concept")}><Plus size={14} /> Add extension</button>
+      <PageHeader icon={Puzzle} title="Extensions" chip={view.headline} maxW={900}>
+        <button className="hclear" onClick={openStore}><Blocks size={13} style={{ marginRight: 6, verticalAlign: -2 }} />Browse store</button>
+        <button className="btn-pri" style={{ height: 28 }} onClick={addLocal}><Plus size={14} /> Add extension</button>
       </PageHeader>
       <div className="page"><div className="pbody pcol" style={{ "--colw": "900px" }}>{body}</div></div>
     </div>
@@ -4723,15 +5467,21 @@ function TrailPop({ hist, jump }) {
   );
 }
 
-function SecurityPop({ flags, go, domain, perms, setPerm, onReceipt }) {
+const SITE_PERMISSION_ICONS = { camera: Camera, microphone: Mic, location: MapPin, notifications: Bell, motionSensors: Activity };
+const titleCase = (value) => String(value || "").slice(0, 1).toUpperCase() + String(value || "").slice(1);
+
+function SecurityPop({ flags, go, domain, perms, setPerm, onReceipt, secure = true }) {
+  const view = buildSiteControlsView({ domain, perms });
   return (
     <div className="pop" style={{ top: 4, left: 170, width: 300 }}>
       <div className="pop-h">
-        <div className="ico" style={{ background: "rgba(52,211,153,.12)", color: "var(--good)" }}><Lock size={16} /></div>
-        <div><div className="t">Connection is secure</div><div className="s">Your data is encrypted (TLS 1.3)</div></div>
+        <div className="ico" style={secure ? { background: "rgba(52,211,153,.12)", color: "var(--good)" } : { background: "rgba(245,166,35,.14)", color: "var(--tx2)" }}>{secure ? <Lock size={16} /> : <Unlock size={16} />}</div>
+        <div><div className="t">{secure ? "Connection is secure" : "Connection is not secure"}</div><div className="s">{secure ? "Your data is encrypted (TLS 1.3)" : "Information you send can be read by others"}</div></div>
       </div>
       <div style={{ padding: 6 }}>
-        <button className="mitem"><ShieldCheck size={16} /> Certificate is valid <Check size={14} color="var(--good)" style={{ marginLeft: "auto" }} /></button>
+        {secure
+          ? <button className="mitem"><ShieldCheck size={16} /> Certificate is valid <Check size={14} color="var(--good)" style={{ marginLeft: "auto" }} /></button>
+          : <button className="mitem"><ShieldAlert size={16} /> No certificate — traffic is not encrypted</button>}
         <button className="mitem" onClick={() => go("settings", "cookies")}><Cookie size={16} /> Cookies in use <span className="r">8</span></button>
         <button className="mitem" onClick={() => go("settings", "privacy")}><SlidersHorizontal size={16} /> Site permissions</button>
         <button className="mitem" onClick={onReceipt}><FileCode size={16} /> Privacy receipt — what this page did</button>
@@ -4741,23 +5491,25 @@ function SecurityPop({ flags, go, domain, perms, setPerm, onReceipt }) {
         </div>
       </div>
       <div style={{ padding: "4px 12px 10px" }}>
-        <div className="dt-cap" style={{ padding: "6px 0" }}>Permissions · {domain}</div>
-        {[["cam", "Camera", Camera], ["mic", "Microphone", Mic], ["loc", "Location", MapPin]].map(([k, l, I]) => (
-          <div key={k} className="permrow">
-            <I size={14} /><span>{l}</span>
+        <div className="dt-cap" style={{ padding: "6px 0" }}>Permissions · {view.domain || "No site"}</div>
+        {view.permissions.slice(0, 3).map((row) => {
+          const I = SITE_PERMISSION_ICONS[row.id] || SlidersHorizontal;
+          return (
+          <div key={row.id} className="permrow">
+            <I size={14} /><span>{row.label}</span>
             <div className="seg" style={{ marginLeft: "auto" }}>
-              {["ask", "allow", "block"].map((v) => (
-                <button key={v} className={((perms[domain] || {})[k] || "ask") === v ? "on" : ""} onClick={() => setPerm(domain, k, v)}>{v[0].toUpperCase() + v.slice(1)}</button>
+              {row.options.map((v) => (
+                <button key={v} className={row.value === v ? "on" : ""} onClick={() => setPerm(view.domain, row.id, v)}>{titleCase(v)}</button>
               ))}
             </div>
           </div>
-        ))}
+        );})}
       </div>
     </div>
   );
 }
 
-/* ---------- Turing Shield ---------- */
+/* ---------- Nova Shield ---------- */
 const TRACKER_POOL = [
   ["Google Analytics", "analytics"], ["Google Tag Manager", "tag"], ["DoubleClick", "ads"],
   ["Meta Pixel", "social"], ["TikTok Pixel", "social"], ["LinkedIn Insight", "social"],
@@ -4789,9 +5541,7 @@ function shieldFor(dom) {
     upgraded: (h % 5) !== 0,
   };
 }
-const SH_LEVELS = [["standard", "Standard", "Blocks ads and cross-site trackers. Sites keep working."],
-                   ["strict", "Strict", "Adds fingerprint randomising and first-party isolation. May break a few sites."],
-                   ["off", "Off", "No filtering on this site."]];
+const SH_LEVELS = SITE_SHIELD_LEVELS;
 
 function ShieldPop({ flags, toggle, go, dom, level, setLevel, weekTotal }) {
   const [tab, setTab] = useState("blocked");
@@ -4803,7 +5553,7 @@ function ShieldPop({ flags, toggle, go, dom, level, setLevel, weekTotal }) {
       <div className="pop-h">
         <div className="ico" style={{ background: off ? "var(--c3)" : "var(--ac-soft)", color: off ? "var(--tx3)" : "var(--ac)" }}><ShieldCheck size={16} /></div>
         <div style={{ minWidth: 0 }}>
-          <div className="t">Turing Shield</div>
+          <div className="t">Nova Shield</div>
           <div className="s mono" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{dom}</div>
         </div>
         <div style={{ marginLeft: "auto" }}><Toggle on={!off} onClick={() => setLevel(off ? "standard" : "off")} /></div>
@@ -4877,44 +5627,12 @@ function ShieldPop({ flags, toggle, go, dom, level, setLevel, weekTotal }) {
 }
 
 /* ---------- password manager ---------- */
-const VAULT0 = [
-  { id: 1, site: "linear.app", user: "byron@thorbis.com", pw: "kR7#mve2Qp!Lz9", used: "2 hours ago", totp: true },
-  { id: 2, site: "github.com", user: "byronwade", pw: "Xy4$np8Wq!vB3d", used: "yesterday", passkey: true },
-  { id: 3, site: "mercury.com", user: "byron@thorbis.com", pw: "7Hn!qZ4tv#Rm2s", used: "3 days ago", totp: true },
-  { id: 4, site: "stripe.com", user: "byron@thorbis.com", pw: "Thorbis2024!", used: "6 days ago" },
-  { id: 5, site: "vercel.com", user: "byron@thorbis.com", pw: "Thorbis2024!", used: "1 week ago" },
-  { id: 6, site: "figma.com", user: "byron@thorbis.com", pw: "wades123", used: "3 weeks ago" },
-  { id: 7, site: "notion.com", user: "byron@thorbis.com", pw: "bQ9%zk3Hs!Wd7x", used: "1 month ago" },
-  { id: 8, site: "intranet.wades.local", user: "bwade", pw: "PlumbCo!2019", used: "2 months ago" },
-];
-const BREACHED = { "wades123": "LinkedIn, 2021 · 6.5M accounts", "PlumbCo!2019": "Dropbox, 2022 · 68M accounts" };
-const PW_LABEL = ["Very weak", "Weak", "Fair", "Strong", "Excellent"];
-function pwScore(pw) {
-  if (!pw) return 0;
-  let n = 0;
-  if (pw.length >= 8) n++; if (pw.length >= 12) n++; if (pw.length >= 16) n++;
-  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) n++;
-  if (/\d/.test(pw)) n++;
-  if (/[^A-Za-z0-9]/.test(pw)) n++;
-  if (/^[A-Za-z]+[0-9]{0,4}[!@#]?$/.test(pw)) n -= 3;   // a word with a number stuck on the end
-  return Math.max(0, Math.min(4, n - 1));
-}
-function vaultHealth(v) {
-  const seen = {};
-  v.forEach((e) => { seen[e.pw] = (seen[e.pw] || 0) + 1; });
-  return {
-    reused: v.filter((e) => seen[e.pw] > 1),
-    weak: v.filter((e) => pwScore(e.pw) <= 1),
-    breached: v.filter((e) => BREACHED[e.pw]),
-  };
-}
-function genPw(len, up, num, sym) {
-  const lo = "abcdefghijkmnopqrstuvwxyz", UP = "ABCDEFGHJKLMNPQRSTUVWXYZ", NU = "23456789", SY = "!@#$%^&*?-_=+";
-  let pool = lo + (up ? UP : "") + (num ? NU : "") + (sym ? SY : "");
-  let out = "";
-  for (let i = 0; i < len; i++) out += pool[Math.floor(Math.random() * pool.length)];
-  return out;
-}
+const VAULT0 = DEFAULT_VAULT_ENTRIES;
+const BREACHED = BREACHED_PASSWORDS;
+const PW_LABEL = PASSWORD_SCORE_LABELS;
+const pwScore = passwordScore;
+const vaultHealth = buildVaultHealth;
+const genPw = (len, up, num, sym) => generatePassword(len, { upper: up, number: num, symbol: sym });
 function PwMeter({ pw }) {
   const sc = pwScore(pw);
   const tone = ["var(--bad)", "var(--bad)", "var(--warn)", "var(--good)", "var(--good)"][sc];
@@ -4970,9 +5688,10 @@ function PasswordsSec({ vault, setVault, locked, setLocked, note, go, flags, tog
   const [gen, setGen] = useState(false);
   const [gl, setGl] = useState(20); const [gu, setGu] = useState(true); const [gn, setGn] = useState(true); const [gs, setGs] = useState(true);
   const [gpw, setGpw] = useState(() => genPw(20, true, true, true));
-  const h = vaultHealth(vault);
+  const view = buildVaultView(vault, { query: q, locked });
+  const h = view.health;
   const copy = (t, msg) => { try { navigator.clipboard && navigator.clipboard.writeText(t); } catch (e) {} note(msg); };
-  const shown = vault.filter((e) => !q.trim() || (e.site + " " + e.user).toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = view.shown;
 
   if (locked) {
     return (
@@ -4993,7 +5712,7 @@ function PasswordsSec({ vault, setVault, locked, setLocked, note, go, flags, tog
   return (
     <>
       <div className="ptitle">Passwords</div>
-      <div className="psub">{vault.length} logins, encrypted on this device. Turing fills them; it never uploads them.</div>
+      <div className="psub">{vault.length} logins, encrypted on this device. Nova fills them; it never uploads them.</div>
 
       {(h.breached.length + h.reused.length + h.weak.length) > 0 && (
         <div className="vhealth">
@@ -5012,7 +5731,7 @@ function PasswordsSec({ vault, setVault, locked, setLocked, note, go, flags, tog
         <button className="btn gho" onClick={() => setGen((v) => !v)}><Dices size={13} />Generator</button>
         <button className="btn gho" onClick={() => {
           const id = Date.now();
-          setVault((v) => [{ id, site: "new-site.com", user: "", pw: genPw(20, true, true, true), used: "just now" }, ...v]);
+          setVault((v) => [createVaultEntry(id), ...v]);
           setOpen(id); note("New login added");
         }}><Plus size={13} />Add</button>
         <button className="btn gho" title="Lock the vault" onClick={() => { setLocked(true); note("Vault locked"); }}><Lock size={13} /></button>
@@ -5052,7 +5771,7 @@ function PasswordsSec({ vault, setVault, locked, setLocked, note, go, flags, tog
       <div className="sect"><div className="sect-h">Passkeys</div>
         <div className="card">
           {vault.filter((e) => e.passkey).map((e) => (
-            <Row key={e.id} icon={<KeyRound size={16} />} title={e.site} desc={"Synced · created " + e.used + " · this device + iPhone"}>
+          <Row key={e.id} icon={<KeyRound size={16} />} title={e.site} desc={"Synced · created " + e.used + " · this device + iPhone"}>
               <button className="btn gho" style={{ height: 26 }} onClick={() => note("Passkey for " + e.site + " is on 2 devices")}>Manage</button>
             </Row>
           ))}
@@ -5072,7 +5791,7 @@ function PasswordsSec({ vault, setVault, locked, setLocked, note, go, flags, tog
   );
 }
 function VaultPop({ vault, locked, setLocked, dom, note, go, onFill }) {
-  const matches = vault.filter((e) => e.site === dom || dom.endsWith("." + e.site));
+  const matches = vaultMatchesForDomain(vault, dom);
   const copy = (t, m) => { try { navigator.clipboard && navigator.clipboard.writeText(t); } catch (e) {} note(m); };
   return (
     <div className="pop" style={{ top: 4, right: 46, width: 300 }}>
@@ -5132,6 +5851,7 @@ function useFocusTrap(ref) {
 
 /* ---------- find in page ---------- */
 const findRoot = () => document.querySelector(".nova .view");
+const FIND_MARK_LIMIT = 500;
 function clearMarks() {
   const r = findRoot(); if (!r) return;
   r.querySelectorAll("mark.fx").forEach((m) => { const t = document.createTextNode(m.textContent); m.replaceWith(t); });
@@ -5139,7 +5859,10 @@ function clearMarks() {
 }
 function runFind(q) {
   clearMarks();
-  const r = findRoot(); if (!r || !q) return 0;
+  const r = findRoot();
+  if (!r) return buildFindTextView("", q, { matchLimit: FIND_MARK_LIMIT });
+  const view = buildFindTextView(r.textContent || "", q, { matchLimit: FIND_MARK_LIMIT });
+  if (!view.query || !view.renderedCount) return view;
   const walk = document.createTreeWalker(r, NodeFilter.SHOW_TEXT, {
     acceptNode(n) {
       if (!n.nodeValue || !n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
@@ -5149,17 +5872,22 @@ function runFind(q) {
     },
   });
   const nodes = []; let n;
-  while ((n = walk.nextNode())) nodes.push(n);
-  const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  let scannedChars = 0;
+  while ((n = walk.nextNode()) && scannedChars < view.scannedChars) {
+    nodes.push(n);
+    scannedChars += n.nodeValue.length;
+  }
+  const rx = new RegExp(escapeFindQuery(view.query), "gi");
   let count = 0;
-  nodes.forEach((node) => {
+  for (const node of nodes) {
+    if (count >= view.renderedCount) break;
     const text = node.nodeValue;
     rx.lastIndex = 0;
-    if (!rx.test(text)) return;
+    if (!rx.test(text)) continue;
     rx.lastIndex = 0;
     const frag = document.createDocumentFragment();
     let last = 0, m;
-    while ((m = rx.exec(text))) {
+    while ((m = rx.exec(text)) && count < view.renderedCount) {
       if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
       const mk = document.createElement("mark");
       mk.className = "fx"; mk.textContent = m[0];
@@ -5168,36 +5896,48 @@ function runFind(q) {
     }
     frag.appendChild(document.createTextNode(text.slice(last)));
     node.parentNode.replaceChild(frag, node);
-  });
-  return count;
+  }
+  return { ...view, renderedCount: count, selectedIndex: count ? 1 : 0 };
 }
 function FindBar({ onClose, note }) {
   const [q, setQ] = useState("");
-  const [n, setN] = useState(0);
-  const [i, setI] = useState(0);
+  const [view, setView] = useState(() => buildFindTextView("", ""));
   const inp = useRef(null);
+  const statusRef = useRef(null);
   useEffect(() => { inp.current && inp.current.focus(); return () => clearMarks(); }, []);
-  useEffect(() => {
-    const c = runFind(q); setN(c); setI(c ? 1 : 0);
-    if (c) { const m = findRoot().querySelectorAll("mark.fx")[0]; if (m) { m.classList.add("on"); m.scrollIntoView({ block: "center" }); } }
-  }, [q]);
+  const paintStatus = (next) => {
+    if (statusRef.current) {
+      statusRef.current.textContent = findStatusText(next.query, next.selectedIndex, next.renderedCount, next.truncated);
+    }
+  };
+  const applyQuery = (value) => {
+    setQ(value);
+    const next = runFind(value);
+    setView(next);
+    paintStatus(next);
+    if (next.renderedCount) { const m = findRoot().querySelectorAll("mark.fx")[0]; if (m) { m.classList.add("on"); m.scrollIntoView({ block: "center" }); } }
+  };
   const step = (d) => {
     const marks = findRoot() ? findRoot().querySelectorAll("mark.fx") : [];
     if (!marks.length) return;
-    const next = ((i - 1 + d) + marks.length) % marks.length;
+    const next = stepFindIndex(view.selectedIndex, marks.length, d);
     marks.forEach((m) => m.classList.remove("on"));
-    marks[next].classList.add("on"); marks[next].scrollIntoView({ block: "center" });
-    setI(next + 1);
+    marks[next - 1].classList.add("on"); marks[next - 1].scrollIntoView({ block: "center" });
+    setView((current) => {
+      const updated = { ...current, selectedIndex: next };
+      paintStatus(updated);
+      return updated;
+    });
   };
   return (
     <div className="findbar">
       <Search size={13} color="var(--tx3)" />
-      <input ref={inp} placeholder="Find on page" value={q} onChange={(e) => setQ(e.target.value)}
+      <input ref={inp} placeholder="Find on page" value={q} onInput={(e) => applyQuery(e.target.value)} onChange={(e) => applyQuery(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
           if (e.key === "Escape") { e.preventDefault(); onClose(); }
         }} />
-      <span className="fb-n mono">{q ? i + "/" + n : ""}</span>
+      <span className="fb-n mono" ref={statusRef}>{findStatusText(view.query, view.selectedIndex, view.renderedCount, view.truncated)}</span>
       <button onClick={() => step(-1)} title="Previous · ⇧↵"><ChevronUp size={13} /></button>
       <button onClick={() => step(1)} title="Next · ↵"><ChevronDown size={13} /></button>
       <button onClick={onClose} title="Close · esc"><X size={13} /></button>
@@ -5206,39 +5946,61 @@ function FindBar({ onClose, note }) {
 }
 
 /* ---------- keyboard link hints ---------- */
-const HINT_KEYS = "asdfghjkl";
 function HintLayer({ onDone, note }) {
   const [typed, setTyped] = useState("");
-  const [hints, setHints] = useState([]);
+  const [candidates, setCandidates] = useState([]);
+  const candidatesRef = useRef([]);
+  candidatesRef.current = candidates;
+  const view = useMemo(() => buildLinkHintView(candidates, {
+    keys: DEFAULT_HINT_KEYS,
+    typed,
+    limit: DEFAULT_HINT_LIMIT,
+    viewport: {
+      width: typeof window === "undefined" ? 0 : window.innerWidth,
+      height: typeof window === "undefined" ? 0 : window.innerHeight,
+    },
+  }), [candidates, typed]);
   useEffect(() => {
     const r = document.querySelector(".nova"); if (!r) { onDone(); return; }
-    const vh = window.innerHeight, vw = window.innerWidth;
-    const els = [...r.querySelectorAll('a[href],button,[data-url],[role="button"],.ttab,.bm')].filter((e) => {
-      if (e.closest(".hintlayer")) return false;
-      const b = e.getBoundingClientRect();
-      return b.width > 8 && b.height > 8 && b.top > -4 && b.top < vh && b.left < vw && getComputedStyle(e).visibility !== "hidden";
-    }).slice(0, 81);
-    const lab = (i) => els.length <= HINT_KEYS.length ? HINT_KEYS[i]
-      : HINT_KEYS[Math.floor(i / HINT_KEYS.length)] + HINT_KEYS[i % HINT_KEYS.length];
-    setHints(els.map((el, i) => { const b = el.getBoundingClientRect(); return { el, k: lab(i), x: b.left, y: b.top }; }));
+    const els = [...r.querySelectorAll('a[href],button,[data-url],[role="button"],.ttab,.bm')].map((el) => {
+      const b = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return {
+        el,
+        hidden: Boolean(el.closest(".hintlayer")),
+        disabled: Boolean(el.disabled),
+        visibility: style.visibility,
+        rect: { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height },
+        x: b.left,
+        y: b.top,
+      };
+    });
+    setCandidates(els);
   }, [onDone]);
   useEffect(() => {
     const on = (e) => {
       if (e.key === "Escape") { onDone(); return; }
-      if (e.key === "Backspace") { setTyped((t) => t.slice(0, -1)); return; }
+      if (e.key === "Backspace") { setTyped((t) => nextHintTypedValue(t, "Backspace")); return; }
       if (e.key.length !== 1) return;
       e.preventDefault(); e.stopPropagation();
-      const t = (typed + e.key.toLowerCase());
-      const hit = hints.find((h) => h.k === t);
+      const t = nextHintTypedValue(typed, e.key);
+      const currentCandidates = candidatesRef.current;
+      const next = buildLinkHintView(currentCandidates, {
+        keys: DEFAULT_HINT_KEYS,
+        typed: t,
+        limit: DEFAULT_HINT_LIMIT,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      });
+      const hit = next.exact;
       if (hit) { hit.el.click(); note("Followed hint " + t.toUpperCase()); onDone(); return; }
-      if (hints.some((h) => h.k.startsWith(t))) setTyped(t); else onDone();
+      if (next.hasPrefix) setTyped(t); else onDone();
     };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
-  }, [typed, hints, onDone, note]);
+  }, [typed, onDone, note]);
   return (
     <div className="hintlayer">
-      {hints.filter((h) => !typed || h.k.startsWith(typed)).map((h, i) => (
+      {view.shown.map((h, i) => (
         <span key={i} className="hint mono" style={{ left: h.x, top: h.y }}>
           {h.k.split("").map((c, j) => <b key={j} className={j < typed.length ? "done" : ""}>{c}</b>)}
         </span>
@@ -5252,19 +6014,14 @@ function TabSearch({ tabs, spaceId, spaces, spaceStore, onPick, onClose }) {
   const box = useRef(null); useFocusTrap(box);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
-  const all = useMemo(() => {
-    const rows = tabs.map((t) => ({ t, space: spaceId, here: true }));
-    Object.keys(spaceStore.current || {}).forEach((sp) => {
-      if (sp === spaceId) return;
-      (spaceStore.current[sp].tabs || []).forEach((t) => rows.push({ t, space: sp, here: false }));
-    });
-    return rows;
-  }, [tabs, spaceId, spaceStore]);
-  const ql = q.trim().toLowerCase();
-  const list = all
-    .filter((r) => (ql ? r.t.url !== "nova://newtab" : true))
-    .filter((r) => !ql || ((r.t.label || r.t.title || "") + " " + r.t.url).toLowerCase().includes(ql))
-    .slice(0, 60);
+  const view = useMemo(() => buildTabSearchView({
+    tabs,
+    spaceId,
+    spaceStore: spaceStore.current || {},
+    query: q,
+    limit: 60,
+  }), [tabs, spaceId, spaceStore, q]);
+  const list = view.rows;
   useEffect(() => { setSel(0); }, [q]);
   const spName = (id) => (spaces.find((x) => x.id === id) || {}).name || id;
   return (
@@ -5280,7 +6037,7 @@ function TabSearch({ tabs, spaceId, spaces, spaceStore, onPick, onClose }) {
               if (e.key === "Enter") { e.preventDefault(); const r = list[sel]; if (r) onPick(r); }
               if (e.key === "Escape") onClose();
             }} />
-          <span className="mono ts-c">{list.length}</span>
+          <span className="mono ts-c">{list.length}/{view.scannedCount}</span>
         </div>
         <div className="ts-list">
           {list.length === 0 && <div className="ts-empty">Nothing open matches “{q}”.</div>}
@@ -5305,53 +6062,50 @@ const READ0 = [
   { id: 2, title: "Designing for keyboard-first users", url: "vercel.com/blog/keyboard", mins: 9, read: false },
   { id: 3, title: "What we learned shipping agents", url: "notion.com/blog/agents", mins: 12, read: true },
 ];
-/* ---------- search bangs ---------- */
-const BANGS = [
-  ["!gh", "github.com/search?q=", "GitHub"],
-  ["!mdn", "developer.mozilla.org/search?q=", "MDN"],
-  ["!yt", "youtube.com/results?search_query=", "YouTube"],
-  ["!npm", "npmjs.com/search?q=", "npm"],
-  ["!w", "en.wikipedia.org/w/index.php?search=", "Wikipedia"],
-  ["!so", "stackoverflow.com/search?q=", "Stack Overflow"],
-];
-function applyBang(q) {
-  const m = q.trim().match(/^(![a-z]+)\s+(.*)$/i);
-  if (!m) return null;
-  const b = BANGS.find((x) => x[0] === m[1].toLowerCase());
-  if (!b) return null;
-  return { url: b[1] + encodeURIComponent(m[2]), name: b[2], term: m[2] };
-}
-
 function SidePanel({ kind, onClose, reading, setReading, notes, setNotes, spaceName, onOpen, note }) {
   const [q, setQ] = useState("");
-  const unread = reading.filter((r) => !r.read).length;
+  const ref = useRef(null);
+  const ROW = 58;
+  const prefilteredReadingCount = useMemo(() => filterReadingItems(reading, q).length, [reading, q]);
+  const readingWindow = useVirtual(ref, ROW, prefilteredReadingCount, 4);
+  const readingView = useMemo(() => buildReadingView(reading, {
+    query: q,
+    rowHeight: ROW,
+    windowState: readingWindow,
+  }), [reading, q, readingWindow]);
   return (
     <div className="sidep">
       <div className="sidep-h">
         {kind === "reading" ? <BookOpen size={15} color="var(--ac)" /> : <FileText size={15} color="var(--ac)" />}
         <div className="sidep-t">{kind === "reading" ? "Reading list" : "Project notes"}
-          <span>{kind === "reading" ? unread + " unread" : spaceName}</span></div>
+          <span>{kind === "reading" ? readingView.unreadCount + " unread" : spaceName}</span></div>
         <button onClick={onClose} title="Close"><X size={14} /></button>
       </div>
       {kind === "reading" ? (
         <>
           <div className="sidep-s"><Search size={12} color="var(--tx3)" />
             <input placeholder="Filter" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-          <div className="sidep-b">
-            {reading.filter((r) => !q || r.title.toLowerCase().includes(q.toLowerCase())).map((r) => (
-              <div key={r.id} className={"rdl-row" + (r.read ? " read" : "")}>
-                <button className="rdl-chk" title={r.read ? "Mark unread" : "Mark read"}
-                  onClick={() => setReading((v) => v.map((x) => (x.id === r.id ? { ...x, read: !x.read } : x)))}>
-                  {r.read ? <Check size={11} /> : <Circle size={11} />}
-                </button>
-                <button className="rdl-main" onClick={() => onOpen(r.url)}>
-                  <span className="rdl-t">{r.title}</span>
-                  <span className="rdl-m mono">{r.url.split("/")[0]} · {r.mins} min</span>
-                </button>
-                <button className="rdl-x" title="Remove" onClick={() => setReading((v) => v.filter((x) => x.id !== r.id))}><X size={11} /></button>
+          <div className="sidep-b" ref={ref}>
+            {readingView.empty && <div className="sidep-e">Nothing saved yet. Press ⇧⌘D on any page.</div>}
+            {readingView.noResults && <div className="sidep-e">No reading items match “{q}”.</div>}
+            {!readingView.empty && !readingView.noResults && (
+              <div style={{ height: readingView.windowState.pad, position: "relative" }}>
+                {readingView.visible.map((r, i) => (
+                  <div key={r.id} className={"rdl-row" + (r.read ? " read" : "")}
+                    style={{ position: "absolute", top: (readingView.windowState.start + i) * ROW, left: 0, right: 0, minHeight: ROW }}>
+                    <button className="rdl-chk" title={r.read ? "Mark unread" : "Mark read"}
+                      onClick={() => setReading((v) => v.map((x) => (x.id === r.id ? { ...x, read: !x.read } : x)))}>
+                      {r.read ? <Check size={11} /> : <Circle size={11} />}
+                    </button>
+                    <button className="rdl-main" onClick={() => onOpen(r.url)}>
+                      <span className="rdl-t">{r.title}</span>
+                      <span className="rdl-m mono">{r.url.split("/")[0]} · {r.mins} min</span>
+                    </button>
+                    <button className="rdl-x" title="Remove" onClick={() => setReading((v) => v.filter((x) => x.id !== r.id))}><X size={11} /></button>
+                  </div>
+                ))}
               </div>
-            ))}
-            {reading.length === 0 && <div className="sidep-e">Nothing saved yet. Press ⇧⌘D on any page.</div>}
+            )}
           </div>
         </>
       ) : (
@@ -5368,31 +6122,21 @@ function SidePanel({ kind, onClose, reading, setReading, notes, setNotes, spaceN
 /* ---------- task manager ---------- */
 function TaskManager({ tabs, onClose, onSleep, onClose1, onMergeDup, note }) {
   const box = useRef(null); useFocusTrap(box);
-  const rows = tabs.filter((t) => t.url !== "nova://newtab").map((t) => {
-    const h = hashStr(t.url);
-    return { t, mem: 40 + (h % 380), cpu: (h % 47) / 10, sleeping: !!t.asleep };
-  }).sort((a, b) => b.mem - a.mem);
-  const total = rows.reduce((n, r) => n + r.mem, 0);
+  const view = useMemo(() => buildTaskManagerView(tabs, { rowLimit: 160 }), [tabs]);
+  const rows = view.rows;
   return (
     <div className="ovl" onClick={onClose}>
       <div className="taskm" ref={box} role="dialog" aria-modal="true" aria-label="Task manager" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="tk-h"><Activity size={15} color="var(--ac)" />
-          <div>Task manager<span className="mono">{rows.length} tabs · {(total / 1024).toFixed(2)} GB</span></div>
+          <div>Task manager<span className="mono">{view.totalTabs} tabs · {(view.totalMemory / 1024).toFixed(2)} GB{view.sleepingTabs ? " · " + view.sleepingTabs + " sleeping" : ""}</span></div>
           <button onClick={onClose}><X size={14} /></button></div>
-        {(() => {
-          const by = {};
-          rows.forEach((r) => { by[r.t.url] = (by[r.t.url] || 0) + 1; });
-          const dup = Object.keys(by).filter((u) => by[u] > 1);
-          if (!dup.length) return null;
-          const extra = dup.reduce((n, u) => n + by[u] - 1, 0);
-          return (
+        {view.duplicateUrls.length > 0 && (
             <div className="tk-dup">
               <Layers size={13} />
-              <span>{extra} duplicate tab{extra === 1 ? "" : "s"} across {dup.length} address{dup.length === 1 ? "" : "es"}</span>
-              <button onClick={() => { onMergeDup(dup); }}>Merge</button>
+              <span>{view.duplicateExtra} duplicate tab{view.duplicateExtra === 1 ? "" : "s"} across {view.duplicateAddressCount} address{view.duplicateAddressCount === 1 ? "" : "es"}</span>
+              <button onClick={() => { onMergeDup(view.duplicateUrls); }}>Merge</button>
             </div>
-          );
-        })()}
+        )}
         <div className="tk-rows">
           {rows.map((r) => (
             <div key={r.t.id} className={"tk-r" + (r.sleeping ? " zzz" : "")}>
@@ -5408,48 +6152,55 @@ function TaskManager({ tabs, onClose, onSleep, onClose1, onMergeDup, note }) {
             </div>
           ))}
         </div>
-        <div className="tk-f">Sleeping a tab frees its memory and keeps the chip in place. It wakes when you click it.</div>
+        <div className="tk-f">Sleeping a tab frees its memory and keeps the chip in place. {view.savedMemory ? view.savedMemory + " MB currently saved. " : ""}{view.truncated ? "Showing the heaviest " + view.renderedRows + " tabs." : "It wakes when you click it."}</div>
       </div>
     </div>
   );
 }
 
 /* ---------- per-site controls ---------- */
-const SITE_PERMS = [["Camera", "ask"], ["Microphone", "ask"], ["Location", "block"], ["Notifications", "block"], ["Motion sensors", "ask"]];
-function SiteControls({ dom, zoom, setZoom, perms, setPerms, level, setLevel, onClose, note, go }) {
-  const p = perms[dom] || {};
-  const set = (k, v) => { setPerms((m) => ({ ...m, [dom]: { ...(m[dom] || {}), [k]: v } })); note(k + " · " + v + " on " + dom); };
+function SiteControls({ dom, perms, setPerms, zoomMap, setZoomMap, shieldSites, setShieldSites, onClose, note, go }) {
+  const view = buildSiteControlsView({ domain: dom, perms, zoomMap, shieldSites });
+  const set = (k, v, label) => {
+    setPerms((m) => setSitePermissionState(m, view.domain, k, v));
+    note(label + " · " + v + " on " + view.domain);
+  };
+  const setZoom = (value) => setZoomMap((m) => setSiteZoomState(m, view.domain, value));
+  const stepZoom = (direction) => setZoomMap((m) => stepSiteZoomState(m, view.domain, direction));
+  const toggleShield = () => {
+    const nextLevel = view.shield.level === "off" ? "standard" : "off";
+    setShieldSites((m) => toggleSiteShieldState(m, view.domain));
+    onClose();
+    note("Shield " + nextLevel + " on " + view.domain);
+  };
   return (
     <div className="pop" style={{ top: 4, left: 132, width: 312 }}>
       <div className="pop-h">
         <div className="ico" style={{ background: "var(--ac-soft)", color: "var(--ac)" }}><SlidersHorizontal size={15} /></div>
-        <div style={{ minWidth: 0 }}><div className="t">Site controls</div><div className="s mono">{dom}</div></div>
+        <div style={{ minWidth: 0 }}><div className="t">Site controls</div><div className="s mono">{view.domain || "No site"}</div></div>
       </div>
       <div className="sc-zoom">
         <span>Zoom</span>
-        <button onClick={() => setZoom(Math.max(0.5, +(zoom - 0.1).toFixed(2)))}>−</button>
-        <b className="mono">{Math.round(zoom * 100)}%</b>
-        <button onClick={() => setZoom(Math.min(2, +(zoom + 0.1).toFixed(2)))}>+</button>
+        <button disabled={!view.zoom.canDecrease} onClick={() => stepZoom("out")}>−</button>
+        <b className="mono">{view.zoom.label}</b>
+        <button disabled={!view.zoom.canIncrease} onClick={() => stepZoom("in")}>+</button>
         <button className="sc-reset" onClick={() => setZoom(1)}>Reset</button>
       </div>
       <div className="sc-list">
-        {SITE_PERMS.map(([k, dflt]) => {
-          const v = p[k] || dflt;
-          return (
-            <div key={k} className="sc-row">
-              <span>{k}</span>
+        {view.permissions.map((row) => (
+            <div key={row.id} className="sc-row">
+              <span>{row.label}</span>
               <div className="sc-seg">
-                {["allow", "ask", "block"].map((o) => (
-                  <button key={o} className={v === o ? "on" : ""} onClick={() => set(k, o)}>{o}</button>
+                {row.options.map((o) => (
+                  <button key={o} className={row.value === o ? "on" : ""} onClick={() => set(row.id, o, row.label)}>{o}</button>
                 ))}
               </div>
             </div>
-          );
-        })}
+        ))}
       </div>
       <div style={{ padding: 6, borderTop: "1px solid var(--line)" }}>
-        <button className="mitem" onClick={() => { setLevel(level === "off" ? "standard" : "off"); }}>
-          <ShieldCheck size={15} />{level === "off" ? "Turn Shield on for this site" : "Turn Shield off for this site"}
+        <button className="mitem" onClick={toggleShield}>
+          <ShieldCheck size={15} />{view.shield.level === "off" ? "Turn Shield on for this site" : "Turn Shield off for this site"}
         </button>
         <button className="mitem" onClick={() => go("settings", "cookies")}><Cookie size={15} />Clear cookies & site data</button>
       </div>
@@ -5461,24 +6212,30 @@ function SiteControls({ dom, zoom, setZoom, perms, setPerms, level, setLevel, on
 function CapturePop({ dom, onClose, note }) {
   const [mode, setMode] = useState("visible");
   const box = useRef(null); useFocusTrap(box);
-  const shots = [["visible", "Visible area", "What you can see right now"], ["full", "Full page", "Scrolls and stitches the whole document"], ["region", "Selection", "Drag a box over the part you want"]];
+  const view = buildCaptureView({ mode });
+  const act = (action, message) => {
+    const request = buildCaptureRequest({ action, mode, domain: dom });
+    emitEngineCommand(request.commandType, request.payload);
+    note(message);
+    onClose();
+  };
   return (
     <div className="ovl" onClick={onClose}>
       <div className="capt" ref={box} role="dialog" aria-modal="true" aria-label="Capture" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="cap-h"><Camera size={15} color="var(--ac)" /><div>Capture<span className="mono">{dom}</span></div>
           <button onClick={onClose}><X size={14} /></button></div>
         <div className="cap-modes">
-          {shots.map(([id, t, d]) => (
-            <button key={id} className={"cap-m" + (mode === id ? " on" : "")} onClick={() => setMode(id)}>
-              <b>{t}</b><span>{d}</span>
+          {view.modes.map((item) => (
+            <button key={item.id} className={"cap-m" + (mode === item.id ? " on" : "")} onClick={() => setMode(item.id)}>
+              <b>{item.title}</b><span>{item.description}</span>
             </button>
           ))}
         </div>
-        <div className="cap-prev"><div className="cap-frame"><span className="mono">{mode === "full" ? "1440 × 4200" : mode === "region" ? "drag to select" : "1440 × 780"}</span></div></div>
+        <div className="cap-prev"><div className="cap-frame"><span className="mono">{view.previewLabel}</span></div></div>
         <div className="cap-act">
-          <button className="btn gho" onClick={() => { note("Copied to clipboard"); onClose(); }}><Copy size={13} />Copy</button>
-          <button className="btn gho" onClick={() => { note("Saved to Downloads"); onClose(); }}><Download size={13} />Save</button>
-          <button className="btn-pri" onClick={() => { note("Opened in annotator — draw, arrow, blur"); onClose(); }}><Sparkles size={13} />Annotate</button>
+          <button className="btn gho" onClick={() => act("copy", "Capture copied to clipboard")}><Copy size={13} />Copy</button>
+          <button className="btn gho" onClick={() => act("save", "Capture saved to Downloads")}><Download size={13} />Save</button>
+          <button className="btn-pri" onClick={() => act("annotate", "Capture opened in annotator")}><Sparkles size={13} />Annotate</button>
         </div>
       </div>
     </div>
@@ -5486,9 +6243,21 @@ function CapturePop({ dom, onClose, note }) {
 }
 
 /* ---------- focus session ---------- */
-const FOCUS_BLOCK = ["news.ycombinator.com", "x.com", "reddit.com", "youtube.com"];
 function FocusPanel({ mins, setMins, running, setRunning, left, goal, setGoal, onClose, note }) {
   const box = useRef(null); useFocusTrap(box);
+  const view = buildFocusView({ minutes: mins, running, leftSeconds: left, goal, blockedSites: DEFAULT_FOCUS_BLOCKED_SITES });
+  const start = () => {
+    setRunning(true);
+    const command = buildFocusCommand("start", { ...view, running: true, leftSeconds: view.totalSeconds });
+    emitEngineCommand(command.commandType, command.payload);
+    note("Focus session started · " + view.minutes + " minutes");
+  };
+  const stop = () => {
+    setRunning(false);
+    const command = buildFocusCommand("stop", view);
+    emitEngineCommand(command.commandType, command.payload);
+    note("Session ended early");
+  };
   return (
     <div className="ovl" onClick={onClose}>
       <div className="focus" ref={box} role="dialog" aria-modal="true" aria-label="Focus session" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
@@ -5496,27 +6265,27 @@ function FocusPanel({ mins, setMins, running, setRunning, left, goal, setGoal, o
           <button onClick={onClose}><X size={14} /></button></div>
         {running ? (
           <>
-            <div className="fo-time mono">{String(Math.floor(left / 60)).padStart(2, "0")}:{String(left % 60).padStart(2, "0")}</div>
-            <div className="fo-goal">{goal || "No goal set"}</div>
-            <div className="fo-ring"><i style={{ width: (100 - (left / (mins * 60)) * 100) + "%" }} /></div>
-            <div className="fo-blocked">{FOCUS_BLOCK.length} sites held back until you finish</div>
-            <div className="cap-act"><button className="btn gho" onClick={() => { setRunning(false); note("Session ended early"); }}>Stop</button></div>
+            <div className="fo-time mono">{view.timeLabel}</div>
+            <div className="fo-goal">{view.goal || "No goal set"}</div>
+            <div className="fo-ring"><i style={{ width: view.progressPercent + "%" }} /></div>
+            <div className="fo-blocked">{view.blockedCount} sites held back until you finish</div>
+            <div className="cap-act"><button className="btn gho" onClick={stop}>Stop</button></div>
           </>
         ) : (
           <>
             <input className="fo-in" placeholder="What are you working on?" value={goal} onChange={(e) => setGoal(e.target.value)} />
             <div className="fo-mins">
-              {[15, 25, 45, 90].map((m) => (
+              {view.options.map((m) => (
                 <button key={m} className={mins === m ? "on" : ""} onClick={() => setMins(m)}>{m}m</button>
               ))}
             </div>
             <div className="fo-list">
               <div className="fo-lt">Held back while you focus</div>
-              {FOCUS_BLOCK.map((d) => <span key={d} className="fo-chip mono">{d}</span>)}
+              {view.blockedSites.map((d) => <span key={d} className="fo-chip mono">{d}</span>)}
             </div>
             <div className="cap-act">
-              <button className="btn-pri" onClick={() => { setRunning(true); note("Focus session started · " + mins + " minutes"); }}>
-                <Circle size={13} />Start {mins} minutes
+              <button className="btn-pri" onClick={start}>
+                <Circle size={13} />Start {view.minutes} minute{view.minutes === 1 ? "" : "s"}
               </button>
             </div>
           </>
@@ -5530,25 +6299,25 @@ function FocusPanel({ mins, setMins, running, setRunning, left, goal, setGoal, o
 function WorkspaceSec({ tabs, spaces, spaceId, reading, notesBySpace, layouts, agentCaps, watches, agentLog, note }) {
   const [inc, setInc] = useState({ tabs: true, spaces: true, reading: true, notes: true, layouts: true, agents: true, vault: false });
   const doc = useMemo(() => {
-    const o = { format: "turing/1.0", exported: new Date().toISOString().slice(0, 19) + "Z", space: spaceId };
-    if (inc.tabs) o.tabs = tabs.filter((t) => t.url !== "nova://newtab").map((t) => ({ url: t.url, title: t.label || t.title, group: t.group || null }));
-    if (inc.spaces) o.spaces = spaces.map((x) => ({ id: x.id, name: x.name }));
-    if (inc.reading) o.reading = reading.map((r) => ({ url: r.url, title: r.title, read: r.read }));
-    if (inc.notes) o.notes = notesBySpace;
-    if (inc.layouts) o.layouts = layouts || {};
-    if (inc.agents) o.agents = {
-      capabilities: AGENT_CAPS.reduce((m, c) => { m[c[0]] = (agentCaps || {})[c[0]] || c[3]; return m; }, {}),
-      watching: (watches || []).map((w) => ({ url: w.url, every: w.every })),
-      log: (agentLog || []).slice(0, 20).map((e) => ({ t: e.t, agent: e.agent, action: e.verb + " " + e.target, status: e.status })),
-    };
-    if (inc.vault) o.vault = "<encrypted blob omitted>";
-    return o;
+    return buildWorkspaceExport({
+      tabs,
+      spaces,
+      spaceId,
+      reading,
+      notesBySpace,
+      layouts,
+      agentCaps: agentCaps || {},
+      watches: watches || [],
+      agentLog: agentLog || [],
+      include: inc,
+      agentCapabilityDefaults: AGENT_CAPS,
+    });
   }, [inc, tabs, spaces, spaceId, reading, notesBySpace, layouts, agentCaps, watches, agentLog]);
   const json = JSON.stringify(doc, null, 2);
   return (
     <>
       <div className="ptitle">Workspace & export</div>
-      <div className="psub">Everything Turing knows about this project, in a documented plain-text format. No lock-in: read it, diff it, hand it to an agent.</div>
+      <div className="psub">Everything Nova knows about this project, in a documented plain-text format. No lock-in: read it, diff it, hand it to an agent.</div>
       <div className="sect"><div className="sect-h">What to include</div>
         <div className="card">
           {[["tabs", "Open tabs", "URLs, titles and group membership"],
@@ -5584,11 +6353,7 @@ function WorkspaceSec({ tabs, spaces, spaceId, reading, notesBySpace, layouts, a
 }
 
 /* ---------- agent schedules ---------- */
-const SCHED0 = [
-  { id: 1, name: "Morning triage", when: "Weekdays · 8:00", task: "Summarise new Linear issues assigned to me", on: true, last: "today 8:00", runs: 34 },
-  { id: 2, name: "Deploy watch", when: "Every 30 min", task: "Check Vercel for failed builds, notify on failure", on: true, last: "22 min ago", runs: 612 },
-  { id: 3, name: "Friday digest", when: "Fridays · 16:30", task: "Write a week-in-review from my open tabs and notes", on: false, last: "3 weeks ago", runs: 9 },
-];
+const SCHED0 = DEFAULT_AGENT_SCHEDULES;
 function SchedulesSec({ sched, setSched, onRun, note }) {
   return (
     <>
@@ -5601,7 +6366,12 @@ function SchedulesSec({ sched, setSched, onRun, note }) {
               <div className="sch-top">
                 <b>{x.name}</b>
                 <span className="sch-when mono">{x.when}</span>
-                <Toggle on={x.on} onClick={() => { setSched((v) => v.map((y) => (y.id === x.id ? { ...y, on: !y.on } : y))); note(x.name + (x.on ? " paused" : " resumed")); }} />
+                <Toggle on={x.on} onClick={() => {
+                  const command = buildAgentScheduleToggleCommand(x, !x.on);
+                  emitEngineCommand(command.commandType, command.payload);
+                  setSched((v) => toggleAgentScheduleState(v, x.id).schedules);
+                  note(x.name + (x.on ? " paused" : " resumed"));
+                }} />
               </div>
               <div className="sch-task">{x.task}</div>
               <div className="sch-foot mono">
@@ -5612,7 +6382,10 @@ function SchedulesSec({ sched, setSched, onRun, note }) {
           ))}
         </div>
         <button className="wsdrop small" onClick={() => {
-          setSched((v) => [...v, { id: Date.now(), name: "New schedule", when: "Daily · 9:00", task: "Describe what the agent should do", on: false, last: "never", runs: 0 }]);
+          const created = createAgentScheduleState(sched, { id: Date.now() });
+          const command = buildAgentScheduleCreateCommand(created.schedule);
+          emitEngineCommand(command.commandType, command.payload);
+          setSched(created.schedules);
           note("Schedule added — set it up below");
         }}><Plus size={15} /><b>New schedule</b></button>
       </div>
@@ -5621,20 +6394,12 @@ function SchedulesSec({ sched, setSched, onRun, note }) {
 }
 
 /* ---------- agent accountability: data ---------- */
-const AGENT_CAPS = [
-  ["read", "Read page content", "See what is on a page you have open", "allow"],
-  ["nav", "Open and close tabs", "Move around on its own", "allow"],
-  ["fill", "Fill forms", "Type into fields — you still press send", "ask"],
-  ["creds", "Use saved passwords", "Unlock a site with your vault", "ask"],
-  ["download", "Download files", "Save things to your machine", "ask"],
-  ["post", "Submit and post", "Anything another person would see", "ask"],
-  ["spend", "Spend money", "Checkouts, invoices, transfers", "never"],
-];
-const CAP_ORDER = ["allow", "ask", "never"];
+const AGENT_CAPS = AGENT_CAPABILITY_DEFS.map((cap) => [cap.id, cap.label, cap.description, cap.defaultLevel]);
+const CAP_ORDER = AGENT_CAPABILITY_LEVELS;
 const AGENTLOG0 = [
   { id: 9, t: "08:02", agent: "Morning triage", verb: "Summarised", target: "7 new Linear issues", site: "linear.app", status: "applied", detail: "Read the issue list, grouped by project, wrote a digest into Project notes.", diff: [["Project notes", "412 words", "596 words"]] },
   { id: 8, t: "07:41", agent: "Deploy watch", verb: "Checked", target: "12 recent builds", site: "vercel.com", status: "applied", detail: "All builds green. Nothing to report, so nothing was sent.", diff: [] },
-  { id: 7, t: "yesterday", agent: "Ask Turing", verb: "Blocked", target: "payment form submit", site: "stripe.com", status: "blocked", detail: "The agent tried to submit a payment form. Spend money is set to never, so it stopped and asked.", diff: [] },
+  { id: 7, t: "yesterday", agent: "Ask Nova", verb: "Blocked", target: "payment form submit", site: "stripe.com", status: "blocked", detail: "The agent tried to submit a payment form. Spend money is set to never, so it stopped and asked.", diff: [] },
   { id: 6, t: "yesterday", agent: "Friday digest", verb: "Drafted", target: "week-in-review", site: "notion.com", status: "dryrun", detail: "Dry run only — the draft was written to a scratch page, not published.", diff: [["notion.com/week-47", "(empty)", "1,240 word draft"]] },
   { id: 5, t: "2 days ago", agent: "Morning triage", verb: "Filled", target: "standup form", site: "intranet.wades.local", status: "undone", detail: "Filled the standup form from yesterday's notes. You undid this.", diff: [["Standup field", "(empty)", "3 bullet points"]] },
 ];
@@ -5645,18 +6410,8 @@ const AGL_STATUS = {
   pending: ["Waiting on you", "var(--warn)"],
   undone: ["Undone", "var(--tx3)"],
 };
-const WATCH0 = [
-  { id: 1, url: "vercel.com/nova/deployments", label: "Deploys", every: "5 min", last: "3 min ago", changed: true },
-  { id: 2, url: "linear.app/nova/team", label: "Team board", every: "30 min", last: "12 min ago", changed: false },
-  { id: 3, url: "intranet.wades.local/oncall", label: "On-call rota", every: "1 hour", last: "41 min ago", changed: false },
-];
-const CONNS0 = [
-  { id: 1, name: "Linear", scopes: ["read issues", "comment"], on: true, last: "8 min ago" },
-  { id: 2, name: "GitHub", scopes: ["read repos", "open PRs"], on: true, last: "1 hour ago" },
-  { id: 3, name: "Vercel", scopes: ["read deployments"], on: true, last: "3 min ago" },
-  { id: 4, name: "Mercury", scopes: ["read balance"], on: false, last: "never" },
-  { id: 5, name: "Local filesystem", scopes: ["read ~/projects"], on: false, last: "never" },
-];
+const WATCH0 = DEFAULT_AGENT_WATCHES;
+const CONNS0 = DEFAULT_AGENT_CONNECTIONS;
 
 /* ---------- agent activity log ---------- */
 function AgentLogSec({ log, setLog, note }) {
@@ -5726,31 +6481,34 @@ function AgentLogSec({ log, setLog, note }) {
 
 /* ---------- agent permissions ---------- */
 function AgentPermsSec({ caps, setCaps, note }) {
-  const level = (k) => caps[k] || (AGENT_CAPS.find((c) => c[0] === k) || [])[3] || "ask";
-  const acting = AGENT_CAPS.filter((c) => c[0] !== "read" && c[0] !== "nav");
-  const freeToAct = acting.filter((c) => level(c[0]) === "allow").length;
+  const view = buildAgentPermissionsView(caps);
   return (
     <>
       <div className="ptitle">What agents may do</div>
       <div className="psub">One switch per capability, not one switch per agent. An agent inherits these no matter who started it.</div>
       <div className="acap-post">
-        <ShieldCheck size={16} color={freeToAct ? "var(--warn)" : "var(--good)"} />
+        <ShieldCheck size={16} color={view.freeToAct ? "var(--warn)" : "var(--good)"} />
         <div>
-          <b>{freeToAct === 0 ? "Agents can look, but must ask before they act" : freeToAct + " action" + (freeToAct === 1 ? "" : "s") + " can happen without asking"}</b>
-          <span>{freeToAct === 0 ? "The safe default. Reading and moving around is free; anything with a consequence stops for you." : "Review these — they will not stop to ask."}</span>
+          <b>{view.headline}</b>
+          <span>{view.description}</span>
         </div>
       </div>
       <div className="sect"><div className="sect-h">Capabilities</div>
         <div className="acap-list">
-          {AGENT_CAPS.map(([k, label, desc]) => {
-            const v = level(k);
+          {view.rows.map((row) => {
+            const v = row.level;
             return (
-              <div key={k} className="acap-row">
-                <div className="acap-t"><b>{label}</b><span>{desc}</span></div>
+              <div key={row.id} className="acap-row">
+                <div className="acap-t"><b>{row.label}</b><span>{row.description}</span></div>
                 <div className="acap-seg">
                   {CAP_ORDER.map((o) => (
                     <button key={o} className={v === o ? "on " + o : ""}
-                      onClick={() => { setCaps((m) => ({ ...m, [k]: o })); note(label + " · " + o); }}>{o}</button>
+                      onClick={() => {
+                        const command = buildAgentPermissionCommand(row.id, o, caps);
+                        emitEngineCommand(command.commandType, command.payload);
+                        setCaps((m) => setAgentCapabilityState(m, row.id, o));
+                        note(row.label + " · " + o);
+                      }}>{o}</button>
                   ))}
                 </div>
               </div>
@@ -5767,7 +6525,7 @@ function WatchesSec({ watches, setWatches, note }) {
   return (
     <>
       <div className="ptitle">Watched pages</div>
-      <div className="psub">Turing re-reads these on a timer and tells you what moved. A watch never clicks anything — it only looks.</div>
+      <div className="psub">Nova re-reads these on a timer and tells you what moved. A watch never clicks anything — it only looks.</div>
       <div className="sect"><div className="sect-h">Watching {watches.length}</div>
         <div className="wch-list">
           {watches.map((w) => (
@@ -5779,7 +6537,12 @@ function WatchesSec({ watches, setWatches, note }) {
               </div>
               <span className="wch-m mono">every {w.every}<i>checked {w.last}</i></span>
               <button className="wch-x" title="Stop watching"
-                onClick={() => { setWatches((v) => v.filter((x) => x.id !== w.id)); note("Stopped watching " + w.label); }}><X size={12} /></button>
+                onClick={() => {
+                  const command = buildAgentWatchRemoveCommand(w);
+                  emitEngineCommand(command.commandType, command.payload);
+                  setWatches((v) => removeAgentWatchState(v, w.id).watches);
+                  note("Stopped watching " + w.label);
+                }}><X size={12} /></button>
             </div>
           ))}
           {watches.length === 0 && <div className="agl-empty">Nothing is being watched.</div>}
@@ -5801,7 +6564,12 @@ function ConnectionsSec({ conns, setConns, note }) {
           {conns.map((c) => (
             <Row key={c.id} icon={<Plug size={16} />} title={c.name}
               desc={c.scopes.join(" · ") + " — last used " + c.last}>
-              <Toggle on={c.on} onClick={() => { setConns((v) => v.map((x) => (x.id === c.id ? { ...x, on: !x.on } : x))); note(c.name + (c.on ? " disconnected" : " connected")); }} />
+              <Toggle on={c.on} onClick={() => {
+                const command = buildAgentConnectionToggleCommand(c, !c.on);
+                emitEngineCommand(command.commandType, command.payload);
+                setConns((v) => toggleAgentConnectionState(v, c.id).connections);
+                note(c.name + (c.on ? " disconnected" : " connected"));
+              }} />
             </Row>
           ))}
         </div>
@@ -5897,317 +6665,7 @@ function ApprovalPop({ items, onDecide, onClose, go }) {
   );
 }
 
-/* ---------- command palette ---------- */
-const CMDS = [
-  ["nav", "New Tab", "Open a fresh tab", Plus, "newtab"],
-  ["nav", "History", "Browse everywhere you’ve been", HistoryIcon, "history"],
-  ["nav", "Downloads", "Your recent files", Download, "downloads"],
-  ["view", "Little Turing", "A throwaway mini window — browse without committing a tab", Columns2, "littlewin"],
-  ["view", "Agent Mode", "Typed powers, dry-run first, you confirm every consequential step", Sparkles, "agent"],
-  ["view", "Research Canvas", "2–4 linked panes with cited evidence", Columns2, "canvas"],
-  ["view", "Time Machine", "Every state of this project, versioned", RotateCw, "timemachine"],
-  ["view", "Resource Truth Center", "Every megabyte owned, every freeze explained", Activity, "resources"],
-  ["view", "Project details", "Identity, budgets, AI authority, sharing", SlidersHorizontal, "inspector"],
-  ["nav", "Import from another browser", "High-fidelity migration with a full report", Download, "migrate"],
-  ["nav", "Extensions", "Manage installed extensions", Puzzle, "extensions"],
-  ["set", "Settings", "All preferences", Settings, "settings:general"],
-  ["set", "Privacy & security", "Trackers, cookies, connection", Shield, "settings:privacy"],
-  ["set", "Ad blocker & shields", "Filter lists and blocking", Ban, "settings:shields"],
-  ["set", "Cookies & site data", "See and clear stored data", Cookie, "settings:cookies"],
-  ["set", "Passwords", "Your vault — logins, passkeys, health check", KeyRound, "settings:passwords"],
-  ["set", "Workspace & export", "Everything as plain .turing text", FileText, "settings:workspace"],
-  ["view", "Agents", "Activity, rules, schedules and connections", Gavel, "agents:activity"],
-  ["view", "Agent activity", "Every action an agent took, with receipts", ScrollText, "agents:activity"],
-  ["view", "What agents may do", "Capabilities: look, act, spend", Gavel, "agents:rules"],
-  ["view", "Agent schedules", "Recurring work the agent runs on its own", Sparkles, "agents:schedules"],
-  ["view", "Watched pages", "Pages Turing re-reads on a timer", Radio, "agents:watches"],
-  ["view", "Connections", "Tools an agent can reach", Plug, "agents:connections"],
-  ["view", "Waiting on you", "Approve or deny what agents queued", Gavel, "approvals"],
-  ["view", "Find on page", "Highlight every match · ⌘F", Search, "find"],
-  ["view", "Link hints", "Reach any control from the keyboard · ⌥⌘L", Command, "hints"],
-  ["view", "Search all tabs", "Every tab in every space · ⌥⌘A", Layers, "tabsearch"],
-  ["view", "Reading list", "What you saved for later · ⌥⌘R", BookOpen, "reading"],
-  ["view", "Project notes", "A scratchpad per space · ⇧⌘N", FileText, "notes"],
-  ["view", "Task manager", "Memory and CPU per tab · ⇧⌘M", Activity, "taskm"],
-  ["view", "Capture", "Screenshot the page · ⇧⌘4", Camera, "capture"],
-  ["view", "Focus session", "A timer that holds back the noise · ⌥⌘F", Circle, "focus"],
-  ["view", "Site controls", "Permissions and zoom for this site", SlidersHorizontal, "sitectl"],
-  ["set", "Password generator", "Make a strong one and copy it", Dices, "settings:passwords"],
-  ["set", "Performance", "Memory saver, preload, GPU", Gauge, "settings:performance"],
-  ["set", "Appearance", "Theme, accent, and tab position", Palette, "settings:appearance"],
-  ["set", "Developer", "Turn developer tools on or off", Terminal, "settings:developer"],
-  ["view", "Zen mode", "Hide everything but the page", Eye, "zen"],
-  ["view", "Reader mode", "Strip the page down to just the words", BookOpen, "reader"],
-  ["view", "Split view", "See this page beside another", Columns2, "split"],
-  ["nav", "Copy current address", "Put this page’s link on your clipboard", Link, "copy"],
-  ["set", "Toggle theme", "Switch between dark and light", Palette, "theme"],
-  ["nav", "Bookmark this page", "Save it to your bookmarks bar", Bookmark, "mark"],
-  ["view", "Ask Turing", "Chat with your tabs — @ to add context", Sparkles, "ai"],
-  ["nav", "Switch space", "Flip between Work and Personal", RefreshCw, "space"],
-  ["nav", "Save to reading list", "Keep this page for later · ⇧⌘D", BookOpen, "later"],
-  ["view", "Boost this site", "Give it your accent — Nova remembers per site", Palette, "boost"],
-  ["view", "Translate this page", "To English, with one-tap original", Globe, "translate"],
-  ["nav", "Organize tabs", "Nova groups similar tabs, names included", LayoutGrid, "organize"],
-  ["view", "Translate page", "Into English — instantly", Globe, "translate"],
-  ["view", "Tidy tabs", "Close tabs you haven’t touched in a while", Sparkles, "tidy"],
-  ["dev", "DevTools", "Elements, console, network, sources & more", Terminal, "dock:elements"],
-  ["dev", "Elements", "Inspect structure & styles", Code, "dock:elements"],
-  ["dev", "Sources", "Debug with breakpoints", FileCode, "dock:sources"],
-  ["dev", "Performance", "Flame chart & web vitals", Activity, "dock:performance"],
-  ["dev", "Lighthouse", "Audit scores & opportunities", Gauge, "dock:lighthouse"],
-  ["dev", "Network", "Requests, sizes, waterfall", Wifi, "dock:network"],
-  ["dev", "Console", "Logs for this page", Terminal, "dock:console"],
-  ["dev", "Hard reload", "Bypass the cache", RotateCw, "noop"],
-  ["dev", "Copy as cURL", "Reproduce the request", CornerDownLeft, "noop"],
-  ["sec", "Security report", "Connection posture & connections", ShieldCheck, "dock:security"],
-  ["sec", "Clear cookies & site data", "For the current site", Trash2, "noop"],
-  ["sec", "Open private tab", "Ephemeral · no history", Eye, "noop"],
-  ["view", "Keyboard shortcuts", "Every binding", Command, "shortcuts"],
-];
-
-const UNIT = { mi: ["km", 1.60934], km: ["mi", 0.621371], kg: ["lb", 2.20462], lb: ["kg", 0.453592], lbs: ["kg", 0.453592], ft: ["m", 0.3048], m: ["ft", 3.28084] };
-function instantAnswer(q) {
-  const zen = q.match(/^zen\s+(\d{1,3})$/i);
-  if (zen) return { type: "zentimer", n: +zen[1] };
-  const u = q.match(/^([\d.]+)\s*(mi|km|kg|lbs?|ft|m)\s+to\s+(mi|km|kg|lbs?|ft|m)$/i);
-  if (u) {
-    const [, n, from] = u; const conv = UNIT[from.toLowerCase()];
-    if (conv) return { type: "answer", text: `${(+n * conv[1]).toFixed(2)} ${conv[0]}`, sub: q };
-  }
-  const c = q.match(/^([\d.]+)\s*(c|f)\s+to\s+(c|f)$/i);
-  if (c) { const n = +c[1]; const f = c[2].toLowerCase() === "c" ? n * 9 / 5 + 32 + " °F" : ((n - 32) * 5 / 9).toFixed(1) + " °C"; return { type: "answer", text: String(f), sub: q }; }
-  if (/^[\d\s+\-*/().%]+$/.test(q) && /\d/.test(q) && /[+\-*/]/.test(q)) {
-    try { const v = Function('"use strict";return (' + q + ")")(); if (isFinite(v)) return { type: "answer", text: String(Math.round(v * 1e6) / 1e6), sub: q }; } catch { }
-  }
-  return null;
-}
-
-const SHORTKEYS = { ai: "⌘E", zen: "⌘⏎", reader: "⌘⇧R", find: "⌘F", split: "⌘\\", copy: "⌘⇧C", newtab: "⌘T", shortcuts: "⌘/" };
-function hiText(t, ql) {
-  if (!ql) return t;
-  const i = t.toLowerCase().indexOf(ql);
-  if (i === -1) return t;
-  return <>{t.slice(0, i)}<b className="hl">{t.slice(i, i + ql.length)}</b>{t.slice(i + ql.length)}</>;
-}
-function CommandPalette({ q, setQ, sel, setSel, close, go, openDock, openShortcuts, dev, onHints, onTabSearch, onSide, onTaskm, onCapture, onFocus, onSiteCtl, onApprovals, onZen, onTidy, onNavigate, onSession, onZenTimer, tabs, activeId, onSwitchTab, closed, onReopenAt, onCopy, onReader, onFind, onSplit, onOpenNew, onCloseTab, onNewTab, shieldOn, onTheme, onMark, onAI, onOrganize, onSpace, onLater, onBoost, onTranslate, onLittleWin, onInspector, layouts, splitOpen, onSaveLayout, onApplyLayout, onForgetLayout }) {
-  const [acts, setActs] = useState(false);
-  const list = useMemo(() => {
-    const ql = q.trim().toLowerCase();
-    const others = (tabs || []).filter((t) => t.id !== activeId);
-    const tabItems = others
-      .filter((t) => !ql || (t.label || t.title).toLowerCase().includes(ql) || t.url.toLowerCase().includes(ql))
-      .slice(0, ql ? 4 : 3)
-      .map((t) => ["tab", t.label || t.title, t.url, LayoutGrid, "tab:" + t.id]);
-    const closedItems = (closed || [])
-      .map((t, i) => [t, i]).reverse().slice(0, 3)
-      .filter(([t]) => !ql || t.title.toLowerCase().includes(ql))
-      .map(([t, i]) => ["closed", t.label || t.title, t.url, HistoryIcon, "reopenat:" + i]);
-    const layoutItems = (layouts || [])
-      .map((l, i) => [l, i])
-      .filter(([l]) => !ql || l.name.toLowerCase().includes(ql) || "layout".includes(ql))
-      .slice(0, 4)
-      .map(([l, i]) => ["layout", l.name, l.ld + " · " + l.rd + " — " + Math.round(l.ratio * 100) + "/" + Math.round((1 - l.ratio) * 100), Columns2, "layout:" + i]);
-    const saveItem = splitOpen && (!ql || "save this layout".includes(ql)) ? [["layout", "Save this layout", "Remember both panes and their size for this space", Columns2, "savelayout"]] : [];
-    const base = CMDS.filter(([g, t, s, , dest]) => {
-      if (!dev && (g === "dev" || String(dest).startsWith("dock:"))) return false;
-      return !ql || t.toLowerCase().includes(ql) || s.toLowerCase().includes(ql);
-    });
-    if (ql) {
-      const ia = instantAnswer(q.trim());
-      const head = [];
-      if (ia && ia.type === "answer") head.push(["answer", "= " + ia.text, ia.sub, Sparkles, "noop"]);
-      if (ia && ia.type === "zentimer") head.push(["answer", `Focus for ${ia.n} minute${ia.n === 1 ? "" : "s"}`, "Zen until the timer ends · Esc to leave early", Eye, "zentimer:" + ia.n]);
-      head.push(["nav", `Go to “${q.trim()}”`, "Open address or search the web", Globe, "go:" + q.trim()]);
-      return [...head, ...layoutItems, ...saveItem, ...tabItems, ...closedItems, ...base];
-    }
-    // zero-typing: most navigation should need no keystrokes at all
-    const recents = HISTORY.slice(0, 3).map((h) => ["recent", h.t, h.u, HistoryIcon, "go:" + h.u]);
-    const tops = QUICKS.slice(0, 4).map((s) => ["top", s.name, "Open", Globe, "go:" + s.name.toLowerCase().replace(/\s/g, "") + ".com"]);
-    const session = [["session", "Resume yesterday", "Reopen your last session — 4 tabs", RefreshCw, "session"]];
-    const closedZ = closedItems.length ? closedItems : [];
-    return [...layoutItems, ...saveItem, ...tabItems, ...recents, ...tops, ...closedZ, ...session, ...base];
-  }, [q, dev, tabs, activeId, closed, layouts, splitOpen]);
-
-  useEffect(() => { if (sel >= list.length) setSel(Math.max(0, list.length - 1)); }, [list.length, sel, setSel]);
-
-  useEffect(() => {
-    const on = (e) => {
-      if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(list.length - 1, s + 1)); }
-      if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
-      if (e.key === "Enter") { e.preventDefault(); run(list[sel]); }
-    };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, [list, sel]);
-
-  const run = (c) => {
-    if (!c) return;
-    const dest = c[4];
-    if (dest.startsWith("go:")) onNavigate(dest.slice(3));
-    else if (dest.startsWith("tab:")) onSwitchTab(+dest.slice(4));
-    else if (dest.startsWith("reopenat:")) onReopenAt(+dest.split(":")[1]);
-    else if (dest === "copy") onCopy();
-    else if (dest === "reader") onReader();
-    else if (dest === "find") { close(); onFind(); }
-    else if (dest === "hints") { close(); onHints(); }
-    else if (dest === "tabsearch") { close(); onTabSearch(); }
-    else if (dest === "reading") { close(); onSide("reading"); }
-    else if (dest === "notes") { close(); onSide("notes"); }
-    else if (dest === "taskm") { close(); onTaskm(); }
-    else if (dest === "capture") { close(); onCapture(); }
-    else if (dest === "focus") { close(); onFocus(); }
-    else if (dest === "sitectl") { close(); onSiteCtl(); }
-    else if (dest === "approvals") { close(); onApprovals(); }
-    else if (dest === "split") onSplit();
-    else if (dest === "theme") onTheme();
-    else if (dest === "mark") { onMark(); close(); }
-    else if (dest === "ai") onAI();
-    else if (dest === "organize") onOrganize();
-    else if (dest === "translate") onTranslate();
-    else if (dest === "space") onSpace();
-    else if (dest === "later") onLater();
-    else if (dest === "littlewin") onLittleWin();
-    else if (dest === "inspector") { onInspector(); close(); }
-    else if (dest === "boost") onBoost();
-    else if (dest.startsWith("zentimer:")) onZenTimer(+dest.split(":")[1]);
-    else if (dest === "session") onSession();
-    else if (dest.startsWith("agents:")) go("agents", dest.split(":")[1]);
-    else if (dest.startsWith("settings:")) go("settings", dest.split(":")[1]);
-    else if (dest.startsWith("dock:")) openDock(dest.split(":")[1]);
-    else if (dest === "shortcuts") openShortcuts();
-    else if (dest === "zen") onZen();
-    else if (dest === "tidy") onTidy();
-    else if (dest.startsWith("layout:")) { onApplyLayout(+dest.split(":")[1]); close(); }
-    else if (dest === "savelayout") { onSaveLayout(); close(); }
-    else if (dest === "noop") close();
-    else go(dest);
-    close();   // a command has run — the dialog should never linger behind it
-  };
-
-  const GNAMES = { nav: "Navigate", set: "Settings", dev: "Developer", sec: "Security", view: "View", recent: "Recents", top: "Top sites", session: "Sessions", answer: "Answer", tab: "Switch to", closed: "Recently closed", layout: "Layouts" };
-  const TAGS = { nav: "Command", set: "Setting", dev: "Developer", sec: "Security", view: "Command", recent: "History", top: "Site", session: "Session", answer: "Answer", tab: "Open tab", closed: "Closed tab", layout: "Layout" };
-  const selItem = list[sel];
-  const ql2 = q.trim().toLowerCase();
-
-  // ⌘K toggles the Actions panel while the dialog is open
-  useEffect(() => {
-    const on = (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setActs((v) => !v); } };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
-  }, []);
-  useEffect(() => { setActs(false); }, [sel, q]);
-
-  const itemActions = (c) => {
-    if (!c) return [];
-    const [g, t, s, , dest] = c;
-    if (g === "tab") return [
-      { l: "Switch to tab", f: () => run(c) },
-      { l: "Split with this tab", f: () => { onSplit(+dest.slice(4)); } },
-      { l: "Close tab", f: () => { onCloseTab(+dest.slice(4)); setActs(false); } },
-    ];
-    if (String(dest).startsWith("go:")) return [
-      { l: "Open here", f: () => run(c) },
-      { l: "Open in new tab", f: () => onOpenNew(dest.slice(3)) },
-    ];
-    if (g === "layout" && String(dest).startsWith("layout:")) return [
-      { l: "Open layout", f: () => run(c) },
-      { l: "Forget layout", f: () => { onForgetLayout(+dest.split(":")[1]); setActs(false); } },
-    ];
-    if (g === "closed") return [{ l: "Reopen tab", f: () => run(c) }];
-    return [{ l: "Run", f: () => run(c) }];
-  };
-
-  const counts = {};
-  list.forEach(([g]) => { counts[g] = (counts[g] || 0) + 1; });
-
-  const QUICKA = [
-    { l: "New tab", I: Plus, f: onNewTab },
-    { l: "Copy link", I: Link, f: onCopy },
-    { l: "Reader", I: BookOpen, f: onReader },
-    { l: "Split", I: Columns2, f: () => onSplit() },
-    { l: "Zen", I: Eye, f: onZen },
-  ];
-
-  let lastG = null;
-  return (
-    <div className="cmdveil" onClick={close}>
-      <div className="cmd warm" onClick={(e) => e.stopPropagation()}>
-        <div className="cmd-in">
-          <div className="cin-ic"><Search size={18} /></div>
-          <input autoFocus placeholder="Search, type an address, do anything…" value={q}
-            onChange={(e) => { setQ(e.target.value); setSel(0); }} />
-          <span className="cin-esc mono">esc</span>
-        </div>
-        <div className="cmd-quick">
-          {QUICKA.map(({ l, I, f }) => (
-            <button key={l} className="qa" onClick={f}><I size={13} /> {l}</button>
-          ))}
-        </div>
-        <div className="cmd-body">
-          <div className="cmd-list">
-            {list.length === 0 && <div style={{ padding: 24, textAlign: "center", color: "var(--wtx3)" }}>No matches — press ↵ to search the web.</div>}
-            {list.map((c, i) => {
-              const [g, t, s, Ic, dest] = c;
-              const head = g !== lastG ? (lastG = g, GNAMES[g] || g) : null;
-              const sk = SHORTKEYS[dest];
-              return (
-                <div key={g + t + i}>
-                  {head && <div className="cmd-grp">{head}{counts[g] > 1 && <span className="gc">{counts[g]}</span>}</div>}
-                  <div className={"cmd-it" + (i === sel ? " sel" : "") + (g === "answer" ? " ans" : "")} onMouseEnter={() => setSel(i)} onClick={() => run(c)}>
-                    <div className="ci"><Ic size={16} /></div>
-                    <div className="ct">{hiText(t, ql2)}<div className="cs">{hiText(s, ql2)}</div></div>
-                    {sk ? <span className="tag2 kb">{sk}</span> : <span className="tag2">{TAGS[g] || ""}</span>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <div className="cmd-detail">
-            {selItem ? (() => {
-              const [g, t, s, Ic, dest] = selItem;
-              const preview = g === "tab" || g === "top" || g === "recent" || g === "closed" || String(dest).startsWith("go:");
-              return (
-                <>
-                  <div className="cd-ic"><Ic size={26} /></div>
-                  <div className="cd-t">{t}</div>
-                  <div className="cd-s">{s}</div>
-                  {preview && (
-                    <div className="cd-prev">
-                      <div className="cd-pl" style={{ width: "62%" }} /><div className="cd-pl" style={{ width: "88%" }} />
-                      <div className="cd-pl" style={{ width: "74%" }} /><div className="cd-pl" style={{ width: "40%" }} />
-                    </div>
-                  )}
-                  <div className="cd-meta">
-                    <div className="cd-row"><span>Type</span><b>{TAGS[g] || "Command"}</b></div>
-                    {String(dest).startsWith("go:") && <div className="cd-row"><span>Opens</span><b className="mono">{dest.slice(3).slice(0, 24)}</b></div>}
-                    {g === "recent" && <div className="cd-row"><span>Visited</span><b>Today</b></div>}
-                    {g === "top" && <div className="cd-row"><span>Why</span><b>You go here often</b></div>}
-                    {g === "tab" && <div className="cd-row"><span>Action</span><b>Switch instantly</b></div>}
-                    {g === "closed" && <div className="cd-row"><span>Closed</span><b>This session</b></div>}
-                    {g === "answer" && <div className="cd-row"><span>Source</span><b>Calculated locally</b></div>}
-                    <div className="cd-row"><span>Press</span><b className="mono">{SHORTKEYS[dest] || "↵"}</b></div>
-                  </div>
-                </>
-              );
-            })() : <div className="cd-s">Nothing selected</div>}
-            {acts && selItem && (
-              <div className="actpanel">
-                <div className="ap-t">Actions</div>
-                {itemActions(selItem).map((a) => <button key={a.l} className="ap-i" onClick={a.f}>{a.l}</button>)}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="cmd-foot">
-          <span className="cf-brand"><span className="cf-dot" /> Turing</span>
-          <span>{(tabs || []).length} tabs · Shield {shieldOn ? "on" : "off"}</span>
-          <span style={{ marginLeft: "auto" }}>Open <b>↵</b></span>
-          <button className="cf-act" onClick={() => setActs((v) => !v)}>Actions <b>⌘K</b></button>
-        </div>
-      </div>
-    </div>
-  );
-}
+/* ---------- command palette lives in apps/nova-shell/src/command-palette.jsx ---------- */
 
 /* ============================================================================
    Developer / security / performance surface
@@ -6294,10 +6752,10 @@ const LiveVitals = memo(function LiveVitals() {
 
 
 
-/* ================= Turing: theme engine ================= */
+/* ================= Nova: theme engine ================= */
 const THEMES = [
-  { id: "turing-light", name: "Turing Light", mode: "light", by: "built-in", vars: {} },
-  { id: "turing-dark", name: "Turing Dark", mode: "dark", by: "built-in", vars: {} },
+  { id: "turing-light", name: "Nova Light", mode: "light", by: "built-in", vars: {} },
+  { id: "turing-dark", name: "Nova Dark", mode: "dark", by: "built-in", vars: {} },
   { id: "nord", name: "Nord", mode: "dark", by: "community", vars: { "--ink": "#2e3440", "--c1": "#3b4252", "--c2": "#434c5e", "--c3": "#4c566a", "--c4": "#576076", "--line": "rgba(216,222,233,.08)", "--line2": "rgba(216,222,233,.15)", "--tx": "#eceff4", "--tx2": "#d8dee9", "--tx3": "#8a93a6" } },
   { id: "gruvbox", name: "Gruvbox", mode: "dark", by: "community", vars: { "--ink": "#1d2021", "--c1": "#282828", "--c2": "#32302f", "--c3": "#3c3836", "--c4": "#504945", "--line": "rgba(235,219,178,.08)", "--line2": "rgba(235,219,178,.16)", "--tx": "#ebdbb2", "--tx2": "#d5c4a1", "--tx3": "#928374", "--good": "#b8bb26", "--warn": "#fabd2f", "--bad": "#fb4934" } },
   { id: "rose-pine", name: "Rosé Pine", mode: "dark", by: "community", vars: { "--ink": "#191724", "--c1": "#1f1d2e", "--c2": "#26233a", "--c3": "#2f2b46", "--c4": "#3b3654", "--line": "rgba(224,222,244,.07)", "--line2": "rgba(224,222,244,.14)", "--tx": "#e0def4", "--tx2": "#c5c3dd", "--tx3": "#6e6a86", "--good": "#9ccfd8", "--warn": "#f6c177", "--bad": "#eb6f92" } },
@@ -6306,7 +6764,7 @@ const THEMES = [
 const FONTS_SANS = [["Geist", '"Geist","Inter",-apple-system,system-ui,sans-serif'], ["Inter", '"Inter",-apple-system,system-ui,sans-serif'], ["System", '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif'], ["Atkinson", '"Atkinson Hyperlegible","Inter",system-ui,sans-serif']];
 const FONTS_MONO = [["Geist Mono", '"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace'], ["JetBrains", '"JetBrains Mono",ui-monospace,Menlo,monospace'], ["IBM Plex", '"IBM Plex Mono",ui-monospace,Menlo,monospace'], ["Fira Code", '"Fira Code",ui-monospace,Menlo,monospace']];
 
-/* ================= Turing: Research Canvas ================= */
+/* ================= Nova: Research Canvas ================= */
 function CanvasPage({ tabs, note }) {
   const [n, setN] = useState(2);
   const [linked, setLinked] = useState(true);
@@ -6363,7 +6821,7 @@ function CanvasPage({ tabs, note }) {
   );
 }
 
-/* ================= Turing: Migration & open export ================= */
+/* ================= Nova: Migration & open export ================= */
 function MigrationPage({ note }) {
   const [src2, setSrc2] = useState(null);
   const [done, setDone] = useState(false);
@@ -6371,7 +6829,7 @@ function MigrationPage({ note }) {
     ["Bookmarks (1,204)", "exact", "byte-for-byte, folders kept"],
     ["History (90 days)", "exact", "timestamps preserved"],
     ["Passwords & passkeys", "exact", "via system keychain"],
-    ["Tab groups (7)", "transformed", "became Turing folders — colors kept"],
+    ["Tab groups (7)", "transformed", "became Nova folders — colors kept"],
     ["Arc Spaces (3)", "transformed", "became Projects with containers"],
     ["Pinned tabs (5)", "exact", ""],
     ["Split layouts", "transformed", "2-pane maps 1:1 · 3-pane approximated"],
@@ -6398,7 +6856,7 @@ function MigrationPage({ note }) {
         </div>
       ) : (
         <>
-          <div className="dt-cap">Migration report · {src2} → Turing</div>
+          <div className="dt-cap">Migration report · {src2} → Nova</div>
           <div className="card" style={{ padding: "2px 16px", marginTop: 6 }}>
           {REPORT.map(([k, st, why]) => (
             <div key={k} className="mg-row">
@@ -6417,7 +6875,7 @@ function MigrationPage({ note }) {
   );
 }
 
-/* ================= Turing: Privacy Receipt ================= */
+/* ================= Nova: Privacy Receipt ================= */
 function ReceiptPop({ domain, close }) {
   return (
     <div className="pop" style={{ top: 4, left: 170, width: 330, maxHeight: 480, overflowY: "auto" }}>
@@ -6441,30 +6899,45 @@ function ReceiptPop({ domain, close }) {
   );
 }
 
-/* ================= Turing: Resource Truth Center ================= */
+/* ================= Nova: Resource Truth Center ================= */
 function ResourcesPage({ note }) {
-  const [rows, setRows] = useState([
-    { own: "Work · linear.app", kind: "tab", mem: 312, cpu: 4.1, gpu: 18, net: "2.1 KB/s", st: "active", why: null, prot: ["unsaved form"] },
-    { own: "Work · mercury.com", kind: "tab", mem: 188, cpu: 0.4, gpu: 0, net: "—", st: "active", why: null, prot: [] },
-    { own: "Work · github.com", kind: "tab", mem: 96, cpu: 0, gpu: 0, net: "—", st: "frozen", why: "inactive 22 min · saves 210 MB · restore: exact scroll, ~instant", prot: [] },
-    { own: "Work · agent task #12", kind: "agent", mem: 74, cpu: 1.2, gpu: 0, net: "0.3 KB/s", st: "active", why: null, prot: [], ai: "8.2k tokens · $0.03 · claude · 240 ms p50" },
-    { own: "Shield (plug-in)", kind: "plugin", mem: 22, cpu: 0.1, gpu: 0, net: "—", st: "active", why: null, prot: [] },
-    { own: "Personal · youtube.com", kind: "tab", mem: 401, cpu: 2.0, gpu: 34, net: "1.4 MB/s", st: "protected", why: null, prot: ["audio playing"] },
-    { own: "Browser UI", kind: "ui", mem: 138, cpu: 0.8, gpu: 12, net: "—", st: "active", why: null, prot: [] },
-    { own: "Shared GPU service", kind: "svc", mem: 89, cpu: 0.2, gpu: 22, net: "—", st: "active", why: null, prot: [] },
-  ]);
+  const [rows, setRows] = useState(DEFAULT_RESOURCE_ROWS);
   const [sel, setSel] = useState(2);
-  const toggleFreeze = (i) => {
-    setRows((rs) => rs.map((r, x) => x !== i ? r : r.st === "frozen"
-      ? { ...r, st: "active", why: null }
-      : r.prot.length ? (note("Protected: " + r.prot[0] + " — will not freeze"), r)
-      : { ...r, st: "frozen", why: "frozen by you · saves " + Math.round(r.mem * 0.7) + " MB · restore: exact scroll, ~instant" }));
+  const view = useMemo(() => buildResourceTruthView(rows, { selectedIndex: sel }), [rows, sel]);
+  const emitResource = (action, detail = {}) => {
+    const command = buildResourceCommand(action, detail);
+    emitEngineCommand(command.commandType, command.payload);
+    return command;
   };
-  const tot = rows.reduce((a, r) => a + r.mem, 0);
+  const selectOwner = (i, row) => {
+    const next = sel === i ? null : i;
+    emitResource("select", { id: row.id, index: i, owner: row.own, state: row.st });
+    setSel(next);
+  };
+  const toggleFreeze = (i) => {
+    const result = toggleResourceFreezeState(rows, i);
+    emitResource("toggleFreeze", {
+      id: result.row && result.row.id,
+      index: i,
+      owner: result.row && result.row.own,
+      state: result.row && result.row.st,
+      changed: result.changed,
+      reason: result.reason,
+    });
+    if (!result.changed) {
+      if (result.reason.startsWith("protected:")) note("Protected: " + result.reason.slice("protected:".length) + " - will not freeze");
+      return;
+    }
+    setRows(result.rows);
+  };
+  const freezeIdle = () => {
+    emitResource("freezeIdle", { totalMemory: view.totalMemory, owners: view.totalRows });
+    note("Idle tabs will explain themselves before freezing");
+  };
   return (
     <div className="scroll">
-      <PageHeader icon={Activity} title="Resources" chip={(tot / 1000).toFixed(1) + " GB attributed"} maxW={940}>
-        <button className="hclear" onClick={() => note("Idle tabs will explain themselves before freezing")}>Freeze idle…</button>
+      <PageHeader icon={Activity} title="Resources" chip={view.memoryGbLabel} maxW={940}>
+        <button className="hclear" onClick={freezeIdle}>Freeze idle…</button>
       </PageHeader>
       <div className="page"><div className="pbody pcol" style={{ "--colw": "940px" }}>
       <div className="psub" style={{ marginTop: 18 }}>Every megabyte has an owner and every freeze has a reason.</div>
@@ -6473,9 +6946,9 @@ function ResourcesPage({ note }) {
       </div>
       <div className="card" style={{ overflow: "hidden" }}>
       <div className="rt-hd"><span>Owner</span><span>Memory</span><span>CPU</span><span>GPU</span><span>Network</span><span>State</span></div>
-      {rows.map((r, i) => (
+      {view.rows.map((r, i) => (
         <div key={r.own}>
-          <div className={"rt-row" + (sel === i ? " on" : "")} onClick={() => setSel(sel === i ? null : i)}>
+          <div className={"rt-row" + (sel === i ? " on" : "")} onClick={() => selectOwner(i, r)}>
             <span className="o">{r.own}<i className={"rt-kind mono"}>{r.kind}</i></span>
             <span className="mono">{r.mem} MB</span><span className="mono">{r.cpu}%</span><span className="mono">{r.gpu ? r.gpu + "%" : "—"}</span><span className="mono">{r.net}</span>
             <span className={"rt-st " + r.st}>{r.st}{r.prot.map((p) => <i key={p} className="rt-prot">{p}</i>)}</span>
@@ -6490,59 +6963,89 @@ function ResourcesPage({ note }) {
           )}
         </div>
       ))}
-      <div className="tfoot"><span className="mono">{rows.length} owners</span><span className="mono">{(tot / 1000).toFixed(1)} GB attributed</span><span className="mono">{rows.filter((r) => r.st === "frozen").length} frozen · {rows.filter((r) => r.prot.length).length} protected</span><span className="mono" style={{ marginLeft: "auto" }}>agent spend today $0.03</span></div>
+      <div className="tfoot"><span className="mono">{view.totalRows} owners</span><span className="mono">{view.memoryGbLabel}</span><span className="mono">{view.frozenOwners} frozen · {view.protectedOwners} protected</span><span className="mono" style={{ marginLeft: "auto" }}>agent spend today $0.03</span></div>
       </div>
     </div></div></div>
   );
 }
 
-/* ================= Turing: Trustworthy Agent Mode ================= */
+/* ================= Nova: Trustworthy Agent Mode ================= */
 function AgentPage({ tabs, note, onAgentTabs, onOpenTab }) {
-  const [task, setTask] = useState("Find the two invoices over $500 on Mercury and draft (don’t send) a reminder for each.");
+  const [task, setTask] = useState(DEFAULT_AGENT_TASK);
   const [scope, setScope] = useState(["mercury.com"]);
   const [plan, setPlan] = useState(null);   // null | steps[]
   const [running, setRunning] = useState(false);
   const [confirmStep, setConfirmStep] = useState(null);
   const [done, setDone] = useState(false);
-  const doms = [...new Set(tabs.filter((t) => t.url !== "nova://newtab").map((t) => t.url.split("/")[0]))].slice(0, 5);
+  const doms = useMemo(() => agentScopeDomainsForTabs(tabs), [tabs]);
+  const view = useMemo(() => buildAgentModeView({ tabs, scope, plan, running, confirmStep, done }), [tabs, scope, plan, running, confirmStep, done]);
+  const emitAgentMode = (action, detail = {}) => {
+    const command = buildAgentModeCommand(action, { task, scope, plan: plan || [], confirmStep, ...detail });
+    emitEngineCommand(command.commandType, command.payload);
+    return command;
+  };
   // surface agent activity in the tab strip: the work is visible where the work is
   useEffect(() => {
     if (!onAgentTabs) return;
-    const ids = running || confirmStep !== null
-      ? tabs.filter((t) => scope.includes(t.url.split("/")[0])).map((t) => t.id) : [];
-    const wait = confirmStep !== null;
-    onAgentTabs((prev) => (prev.ids.join(",") === ids.join(",") && prev.wait === wait ? prev : { ids, wait }));
-  }, [running, confirmStep, scope, tabs, onAgentTabs]);
-  const STEPS = [
-    { n: "Open mercury.com/invoices", cap: "navigate", risk: 0 },
-    { n: "Read invoice table (page text only)", cap: "read", risk: 0 },
-    { n: "Extract invoices where amount > $500", cap: "extract", risk: 0 },
-    { n: "Draft reminder for each — saved to Notes", cap: "compose", risk: 1 },
-  ];
-  const dryRun = () => { setPlan(STEPS.map((s) => ({ ...s, st: "planned" }))); setDone(false); };
+    onAgentTabs((prev) => (prev.ids.join(",") === view.activeIds.join(",") && prev.wait === view.wait ? prev : { ids: view.activeIds, wait: view.wait }));
+  }, [view.activeIds, view.wait, onAgentTabs]);
+  const dryRun = () => {
+    const nextPlan = buildAgentDryRunPlan();
+    emitAgentMode("dryRun", { plan: nextPlan });
+    setPlan(nextPlan);
+    setDone(false);
+  };
   const run = () => {
     if (!plan) return;
+    emitAgentMode("run");
     if (onOpenTab) scope.forEach((d) => onOpenTab(d));
-    setRunning(true);
+    const started = startAgentPlanRun(plan);
+    setPlan(started.plan);
+    setRunning(started.running);
+    let localPlan = started.plan;
     let i = 0;
     const step = () => {
-      if (i >= plan.length) { setRunning(false); setDone(true); note("Postconditions verified · 2 drafts in Notes · nothing sent"); return; }
-      if (plan[i].risk && confirmStep === null) { setConfirmStep(i); return; }
-      setPlan((p) => p.map((s, x) => x === i ? { ...s, st: "done" } : x === i + 1 ? { ...s, st: "running" } : s));
+      const advanced = advanceAgentPlanState(localPlan, i);
+      if (advanced.reason === "complete") { setRunning(false); setDone(true); note(view.postcondition || "Postconditions verified - 2 drafts in Notes - nothing sent"); return; }
+      if (advanced.confirmStep !== null) {
+        emitAgentMode("allow", { confirmStep: advanced.confirmStep, decision: "requested" });
+        setConfirmStep(advanced.confirmStep);
+        return;
+      }
+      localPlan = advanced.plan;
+      setPlan(advanced.plan);
       i++; setTimeout(step, 420);
     };
-    setPlan((p) => p.map((s, x) => x === 0 ? { ...s, st: "running" } : s));
     setTimeout(step, 420);
   };
   const allow = () => {
-    const i = confirmStep; setConfirmStep(null);
-    setPlan((p) => p.map((s, x) => x <= i ? { ...s, st: "done" } : s));
-    setRunning(false); setDone(true); note("Postconditions verified · 2 drafts in Notes · nothing sent");
+    const allowed = allowAgentPlanStep(plan || [], confirmStep);
+    emitAgentMode("allow", { confirmStep, decision: "allowed", plan: allowed.plan });
+    setConfirmStep(null);
+    setPlan(allowed.plan);
+    setRunning(false);
+    setDone(true);
+    note(allowed.reason === "allowed" ? "Postconditions verified - 2 drafts in Notes - nothing sent" : "Agent step allowed");
+  };
+  const deny = () => {
+    emitAgentMode("deny", { confirmStep, decision: "denied" });
+    setConfirmStep(null);
+    setRunning(false);
+    note("Denied - agent halted before acting");
+  };
+  const stop = () => {
+    const stopped = stopAgentModeState();
+    emitAgentMode("stop", { reason: stopped.reason });
+    setPlan(stopped.plan);
+    setRunning(stopped.running);
+    setConfirmStep(stopped.confirmStep);
+    setDone(stopped.done);
+    note("Agent stopped - grants revoked");
   };
   return (
     <div className="scroll">
-      <PageHeader icon={Sparkles} title="Agent Mode" chip={running ? "running" : plan ? "plan ready" : "idle"} maxW={920}>
-        <button className="hclear" style={{ color: "var(--bad)" }} onClick={() => { setPlan(null); setRunning(false); setConfirmStep(null); note("Agent stopped · grants revoked"); }}>Stop & revoke</button>
+      <PageHeader icon={Sparkles} title="Agent Mode" chip={view.chip} maxW={920}>
+        <button className="hclear" style={{ color: "var(--bad)" }} onClick={stop}>Stop & revoke</button>
       </PageHeader>
       <div className="page"><div className="pbody pcol" style={{ "--colw": "920px" }}>
       <div className="psub" style={{ marginTop: 18 }}>Delegate the task, keep the authority. Web content can never expand what an agent may do.</div>
@@ -6555,7 +7058,10 @@ function AgentPage({ tabs, note, onAgentTabs, onOpenTab }) {
           <textarea className="ag-task" value={task} onChange={(e) => setTask(e.target.value)} rows={3} placeholder="What should it do?" />
           <div className="dt-cap" style={{ padding: "14px 0 7px" }}>Scope · origins it may observe</div>
           <div className="chips">{doms.map((d) => (
-            <button key={d} className={"chip" + (scope.includes(d) ? " on" : "")} onClick={() => setScope((s) => s.includes(d) ? s.filter((x) => x !== d) : [...s, d])}>{d}</button>
+            <button key={d} className={"chip" + (scope.includes(d) ? " on" : "")} onClick={() => {
+              emitAgentMode("scopeToggle", { origin: d });
+              setScope((s) => toggleAgentScopeState(s, d));
+            }}>{d}</button>
           ))}</div>
           <div className="dt-cap" style={{ padding: "16px 0 4px" }}>Data classes</div>
           {[["Page text", "read", true], ["Form fields", "denied", false], ["Credentials", "handles only", true]].map(([k, v, ok]) => (
@@ -6587,15 +7093,15 @@ function AgentPage({ tabs, note, onAgentTabs, onOpenTab }) {
             </div>
           ))}</div>}
           {done && <div className="ag-post"><Check size={13} color="var(--good)" /> Postconditions verified · nothing sent · complete local audit kept</div>}
-          <div className="ag-foot mono" style={{ fontSize: 10, color: "var(--tx3)" }}>observation manifest · 2 pages · 0 forms · 1 credential handle</div>
+          <div className="ag-foot mono" style={{ fontSize: 10, color: "var(--tx3)" }}>observation manifest · {Math.max(1, scope.length)} pages · 0 forms · {view.riskSteps || 1} credential handle</div>
         </div>
       </div>
       {confirmStep !== null && (
         <div className="modalveil"><div className="modal" style={{ width: 420 }}>
-          <div className="t">Turing asks — not the agent</div>
-          <div className="s" style={{ padding: "6px 0 14px" }}>Step {confirmStep + 1}: “{STEPS[confirmStep].n}”. This writes to your Notes. Allow once?</div>
+          <div className="t">Nova asks — not the agent</div>
+          <div className="s" style={{ padding: "6px 0 14px" }}>Step {confirmStep + 1}: “{(plan && plan[confirmStep] && plan[confirmStep].n) || "Agent action"}”. This writes to your Notes. Allow once?</div>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-            <button className="hclear" onClick={() => { setConfirmStep(null); setRunning(false); note("Denied — agent halted before acting"); }}>Deny <span className="kbd">ESC</span></button>
+            <button className="hclear" onClick={deny}>Deny <span className="kbd">ESC</span></button>
             <button className="btn-pri" onClick={allow}>Allow once <span className="kbd">↵</span></button>
           </div>
         </div></div>
@@ -6633,11 +7139,25 @@ function startPointerDrag(e, { threshold = 5, onStart, onMove, onEnd }) {
 function ErrorPage({ tab, onRetry, onResources, note }) {
   const host = tab.url.split("/")[0];
   const [det, setDet] = useState(false);
+  const reason = tab.errorCode || "connection-timeout";
+  const errorView = reason === "native-required" ? {
+    title: "Native browser surface required",
+    desc: "Nova resolved this tab to a real website and issued a browser load command, but this development shell cannot safely present this domain inside a sandboxed iframe.",
+    details: "NATIVE_ENGINE_REQUIRED · browser.load.start emitted · iframe fallback disabled · attach native page surface",
+  } : reason === "frame-timeout" || reason === "frame-error" ? {
+    title: "This site did not render in the embedded page surface",
+    desc: "The page was requested, but the embedded surface did not present usable content. The site may block framing or require native engine attachment.",
+    details: String(reason).toUpperCase() + " · real network target · retry available · no mock content shown",
+  } : {
+    title: "Can’t reach " + host,
+    desc: "The server isn’t responding. Your Context Firewall allows this domain — the machine on the other end is quiet.",
+    details: "ERR_CONNECTION_REFUSED · 3 attempts · DNS ok · TCP handshake timed out (5 s)",
+  };
   return (
     <div className="scroll"><div className="page"><div className="errwrap">
       <div className="err-ic"><WifiOff size={26} /></div>
-      <div className="err-t">Can’t reach {host}</div>
-      <div className="err-s">The server isn’t responding. Your Context Firewall allows this domain — the machine on the other end is quiet.</div>
+      <div className="err-t">{errorView.title}</div>
+      <div className="err-s">{errorView.desc}</div>
       <div className="err-acts">
         <button className="btn-pri" onClick={onRetry}>Try again <span className="kbd">⌘R</span></button>
         <button className="hclear" onClick={() => note("Address copied")}>Copy address</button>
@@ -6645,7 +7165,7 @@ function ErrorPage({ tab, onRetry, onResources, note }) {
       </div>
       <div className="err-note"><Check size={12} color="var(--good)" /> This tab’s state is snapshotted — nothing was lost.</div>
       <button className="err-more mono" onClick={() => setDet((v) => !v)}>{det ? "Hide details" : "Details"}</button>
-      {det && <div className="err-det mono">ERR_CONNECTION_REFUSED · 3 attempts · last 22:41 · DNS ok · TCP handshake timed out (5 s)</div>}
+      {det && <div className="err-det mono">{errorView.details}</div>}
     </div></div></div>
   );
 }
@@ -6665,7 +7185,7 @@ function PageHeader({ icon: Ic, title, chip, maxW = 880, children }) {
   );
 }
 
-/* ================= Turing: Project Inspector ================= */
+/* ================= Nova: Project Inspector ================= */
 function SpaceInspector({ space, tabsN, close, onShare, onTimeMachine, onExport }) {
   const [fw, setFw] = useState(true);
   const Sec = ({ t, children }) => (<div className="si-sec"><div className="dt-cap" style={{ padding: "0 0 6px" }}>{t}</div>{children}</div>);
@@ -6746,7 +7266,7 @@ function ShareSheet({ space, close, note }) {
   );
 }
 
-/* ================= Turing: Workspace Time Machine ================= */
+/* ================= Nova: Workspace Time Machine ================= */
 const SNAPS = [
   { id: 1, t: "2 min ago", ev: "Auto snapshot", d: "+1 tab · scroll saved", tabs: 6, folders: 1, layout: "2-pane" },
   { id: 2, t: "34 min ago", ev: "Before AI organize", d: "you ran Organize tabs", tabs: 6, folders: 0, layout: "single" },
@@ -6803,41 +7323,86 @@ function TimeMachinePage({ onRestore, onFork, note }) {
 }
 
 function DownloadsPage({ note }) {
-  const [items, setItems] = useState([
-    { n: "thorbis-quote-1042.pdf", z: "1.2 MB", d: "mercury.com", t: "2 min ago", st: "done" },
-    { n: "site-photos-jul.zip", z: "48.1 MB of 112 MB", d: "linear.app", t: "now", st: "active", pct: 43 },
-    { n: "tracker-bundle.exe", z: "—", d: "freebies.example", t: "1 hr ago", st: "blocked" },
-    { n: "ubuntu-24.04-desktop-amd64-with-an-impossibly-long-filename-that-must-ellipsize-cleanly-or-the-design-fails.iso", z: "4700.0 MB", d: "releases.ubuntu.com", t: "2 hrs ago", st: "done" },
-    { n: "empty-report.pdf", z: "0.0 MB", d: "mercury.com", t: "3 hrs ago", st: "done" },
-    { n: "design-tokens.zip", z: "12.4 MB", d: "figma.com", t: "just now", st: "active", pct: 3 },
-    { n: "permit-application.docx", z: "220 kB", d: "county.gov", t: "Yesterday", st: "done" },
-  ]);
+  const [items, setItems] = useState(DEFAULT_DOWNLOAD_ITEMS);
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState("");
+  const [focus, setFocus] = useState(false);
+  const ref = useRef(null);
+  const ROW = 72;
+  const prefilteredCount = useMemo(() => filterDownloads(items, { query: q, status }).length, [items, q, status]);
+  const windowState = useVirtual(ref, ROW, prefilteredCount, 4);
+  const view = useMemo(() => buildDownloadsView(items, {
+    query: q,
+    status,
+    rowHeight: ROW,
+    windowState,
+  }), [items, q, status, windowState]);
+  const summary = view.summary;
+  const emitDownloadAction = useCallback((action, item, detail = {}) => {
+    const command = downloadHostCommand(action, item, detail);
+    if (command) emitEngineCommand(command.commandType, command.payload);
+  }, []);
+  const updateDownload = useCallback((action, item, message) => {
+    emitDownloadAction(action, item);
+    setItems((xs) => {
+      const result = applyDownloadEvent(xs.slice(), { action, id: item.id || item.n });
+      return result.changed ? [...result.items] : xs;
+    });
+    if (message && note) note(message);
+  }, [emitDownloadAction, note]);
+  const clearInactive = useCallback(() => {
+    emitEngineCommand("library.download.clear", { scope: "inactive", before_count: items.length });
+    setItems((xs) => clearInactiveDownloads(xs));
+    if (note) note("Inactive downloads cleared");
+  }, [items.length, note]);
   return (
     <div className="scroll">
-      <PageHeader icon={Download} title="Downloads" chip={items.length + " files"} maxW={760}>
-        <button className="hclear" onClick={() => setItems([])}>Clear all</button>
+      <PageHeader icon={Download} title="Downloads" chip={view.filteredCount + " of " + view.totalCount + " files"} maxW={760}>
+        <button className="hclear" onClick={clearInactive}>Clear inactive</button>
       </PageHeader>
       <div className="page">
         <div className="pbody pcol" style={{ "--colw": "760px" }}>
           <div className="psub" style={{ marginTop: 18 }}>Everything lands here. Shield screens files before they touch your disk.</div>
+          <div className="htop" style={{ marginTop: 18 }}>
+            <div className={"hsearch" + (focus ? " focus" : "")}>
+              <Search size={16} color="var(--tx3)" />
+              <input placeholder="Search downloads" value={q} onChange={(e) => setQ(e.target.value)}
+                onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
+            </div>
+            <div className="chips">
+              {[["", "All"], ["active", "Active"], ["done", "Done"], ["blocked", "Blocked"]].map(([id, label]) => (
+                <button key={id || "all"} className={"chip" + (status === id ? " on" : "")} onClick={() => setStatus(id)}>{label}</button>
+              ))}
+            </div>
+          </div>
           <div className="hlist">
-            {items.length === 0 && <div className="hempty">No downloads yet.</div>}
-            {items.map((it) => (
-              <div key={it.n} className={"dl-row" + (it.st === "blocked" ? " blocked" : "")}>
-                <div className="dl-ic mono">{(it.n.split(".").pop() || "?").slice(0, 4)}</div>
-                <div className="dl-mid">
-                  <div className={"dl-n" + (it.st === "blocked" ? " blk" : "")}>{it.n}</div>
-                  <div className="dl-s mono">{it.d} · {it.z} · {it.t}</div>
-                  {it.st === "active" && <div className="dl-bar"><i style={{ width: it.pct + "%" }} /></div>}
+            {view.empty && <div className="hempty">No downloads yet.</div>}
+            {view.noResults && <div className="hempty">No downloads match “{q}”.</div>}
+            {!view.empty && !view.noResults && (
+              <div className="hwin" ref={ref}>
+                <div style={{ height: view.windowState.pad, position: "relative" }}>
+                  {view.visible.map((it, i) => (
+                    <div key={it.n} className={"dl-row" + (it.st === "blocked" ? " blocked" : "")}
+                      style={{ position: "absolute", top: (view.windowState.start + i) * ROW, left: 0, right: 0, minHeight: ROW }}>
+                      <div className="dl-ic mono">{(it.n.split(".").pop() || "?").slice(0, 4)}</div>
+                      <div className="dl-mid">
+                        <div className={"dl-n" + (it.st === "blocked" ? " blk" : "")}>{it.n}</div>
+                        <div className="dl-s mono">{it.d} · {it.z} · {it.t}</div>
+                        {it.st === "active" && <div className="dl-bar"><i style={{ width: it.pct + "%" }} /></div>}
+                      </div>
+                      {it.st === "done" && <button className="hclear" style={{ height: 28 }} onClick={() => { emitDownloadAction("show", it); note && note("Opening containing folder"); }}>Show in folder</button>}
+                      {it.st === "active" && <button className="hclear" style={{ height: 28 }} onClick={() => updateDownload("pause", it, "Download paused")}>Pause</button>}
+                      {it.st === "paused" && <button className="hclear" style={{ height: 28 }} onClick={() => updateDownload("resume", it, "Download resumed")}>Resume</button>}
+                      {(it.st === "failed" || it.st === "canceled") && <button className="hclear" style={{ height: 28 }} onClick={() => updateDownload("retry", it, "Download retry queued")}>Retry</button>}
+                      {it.st === "blocked" && <span className="dl-blk"><ShieldCheck size={12} /> Blocked by Shield</span>}
+                      {false && null}
+                      <button className="xc" style={{ opacity: .6 }} aria-label="Remove download" onClick={() => updateDownload("remove", it, "Download removed")}><X size={12} /></button>
+                    </div>
+                  ))}
                 </div>
-                {it.st === "done" && <button className="hclear" style={{ height: 28 }} onClick={() => note && note("A native folder reveal will be connected here")}>Show in folder</button>}
-                {it.st === "active" && <button className="hclear" style={{ height: 28 }} onClick={() => note && note("Download paused in the prototype")}>Pause</button>}
-                {it.st === "blocked" && <span className="dl-blk"><ShieldCheck size={12} /> Blocked by Shield</span>}
-                {false && null}
-                <button className="xc" style={{ opacity: .6 }} onClick={() => setItems((xs) => xs.filter((x) => x.n !== it.n))}><X size={12} /></button>
               </div>
-            ))}
-            {items.length > 0 && <div className="tfoot"><span className="mono">{items.length} files</span><span className="mono">{items.reduce((a, x) => a + (parseFloat(x.z) || 0), 0).toFixed(1)} MB</span><span style={{ marginLeft: "auto" }}>{items.filter((x) => x.st === "blocked").length} screened by Shield</span></div>}
+            )}
+            {items.length > 0 && <div className="tfoot"><span className="mono">{summary.count} file{summary.count === 1 ? "" : "s"}</span><span className="mono">{summary.totalMbLabel} MB</span><span>{view.filteredCount.toLocaleString()} visible after filters</span><span style={{ marginLeft: "auto" }}>{summary.blocked} screened by Shield</span></div>}
           </div>
         </div>
       </div>
@@ -6845,7 +7410,7 @@ function DownloadsPage({ note }) {
   );
 }
 
-/* ================= Ask Turing — chat with your tabs ================= */
+/* ================= Ask Nova — chat with your tabs ================= */
 const SKILLS0 = [
   ["summarize", "Summarize", "Boil this page down to its argument"],
   ["compare", "Compare", "Line up the tabs you mention"],
@@ -6911,7 +7476,7 @@ const ATTACH = [
   ["sel", "Your last selection", Type],
 ];
 
-/* ===== shadcn/ui chat primitives, ported to Turing's tokens =====
+/* ===== shadcn/ui chat primitives, ported to Nova's tokens =====
    Same abstractions as shadcn/ui's chat set (MessageScroller, Message, Bubble,
    Attachment, Marker) plus AI Elements' PromptInput. Ported, not imported:
    this shell has no Tailwind and no @/ alias, so the behaviour and composition
@@ -7135,7 +7700,7 @@ function AskNova({ tabs, activeTab, msgs, setMsgs, close, onOpen, onOpenNew, onA
       <div className="ai-h">
         <span className="ai-hemblem"><Sparkles size={15} color="var(--ac)" /></span>
         <div className="ai-htext">
-          <div className="ai-htitle">Ask Turing</div>
+          <div className="ai-htitle">Ask Nova</div>
           <div className="ai-hsub">{curId ? ((threads.find((t) => t.id === curId) || {}).title || "New chat") : "Chat with your tabs · or take control"}</div>
         </div>
         <button className={"ai-hbtn" + (drawer ? " on" : "")} title="Chat history" onClick={() => setDrawer((v) => !v)}><HistoryIcon size={15} /></button>
@@ -7176,7 +7741,7 @@ function AskNova({ tabs, activeTab, msgs, setMsgs, close, onOpen, onOpenNew, onA
         {msgs.length === 0 && (
           <div className="cv-empty">
             <div className="cv-emblem"><Sparkles size={20} color="var(--ac)" /></div>
-            <div className="cv-et">{activeTab.url === "nova://newtab" ? "Ask Turing anything" : "Ask about " + activeTab.url.split("/")[0]}</div>
+            <div className="cv-et">{activeTab.url === "nova://newtab" ? "Ask Nova anything" : "Ask about " + activeTab.url.split("/")[0]}</div>
             <div className="cv-es">I can read your open tabs, compare them, or run a skill. Type <b className="mono">@</b> to add a tab, <b className="mono">/</b> for skills.</div>
             <div className="cv-esugs">
               {skills.slice(0, 3).map(([id, n, d]) => (
@@ -7196,7 +7761,7 @@ function AskNova({ tabs, activeTab, msgs, setMsgs, close, onOpen, onOpenNew, onA
               <MessageBody>
                 {!grouped && (
                   <MessageHeader>
-                    <span className="msg-who">{from === "user" ? "You" : "Turing"}</span>
+                    <span className="msg-who">{from === "user" ? "You" : "Nova"}</span>
                     {m.model && from === "assistant" && <span className="msg-model mono">{(MODELS.find((x) => x[0] === m.model) || [])[1]}</span>}
                   </MessageHeader>
                 )}
@@ -7296,7 +7861,7 @@ function AskNova({ tabs, activeTab, msgs, setMsgs, close, onOpen, onOpenNew, onA
           <div className="ai-menu">
             <div className="ap-t">Model</div>
             {MODELS.map(([id, n, d]) => (
-              <button key={id} className="ap-i" onClick={() => { setModel(id); setMenu(null); note && note("Model · Turing " + n); }}>
+              <button key={id} className="ap-i" onClick={() => { setModel(id); setMenu(null); note && note("Model · Nova " + n); }}>
                 <b style={{ marginRight: 6, color: model === id ? "var(--ac)" : "var(--tx2)" }}>{n}</b><span style={{ color: "var(--tx3)" }}>{d}</span>
                 {model === id && <Check size={11} style={{ marginLeft: "auto", color: "var(--ac)" }} />}
               </button>
@@ -7322,7 +7887,7 @@ function AskNova({ tabs, activeTab, msgs, setMsgs, close, onOpen, onOpenNew, onA
                 {atts.map((a, i) => <Attachment key={i} icon={Camera} name={a} meta="context" onRemove={() => setAtts((c) => c.filter((_, j) => j !== i))} />)}
               </div>
             )}
-            <textarea ref={aiInRef} className="pi-ta" rows={1} value={q} placeholder="Message Turing…"
+            <textarea ref={aiInRef} className="pi-ta" rows={1} value={q} placeholder="Message Nova…"
               onChange={(e) => { onChange(e.target.value); grow(e.target); }} onKeyDown={onKey} />
           </PromptInputBody>
           <PromptInputToolbar>
@@ -7354,57 +7919,10 @@ const DT_TABS = [
   ["sources", "Sources", FileCode], ["performance", "Performance", Activity], ["storage", "Storage", Database],
   ["lighthouse", "Lighthouse", Gauge], ["security", "Security", ShieldCheck], ["causal", "Causal", Zap],
 ];
-const CAUSAL_QS = [
-  ["Why did github.com sleep?", ["inactive 22 min", "→ policy: freeze after 20 min unless protected", "→ no audio · no unsaved form · no capture", "→ frozen · 210 MB reclaimed · restore: exact"]],
-  ["Why was tracker.js blocked?", ["request matched Shield list EasyPrivacy", "→ project policy: Work blocks trackers strictly", "→ blocked before DNS · 0 bytes sent"]],
-  ["Who retains this 312 MB?", ["linear.app renderer", "→ 214 MB DOM + 61 MB JS heap + 37 MB images", "→ grows 2 MB/min: detached nodes in board view", "→ suggested: report to site · freeze reclaims 78%"]],
-  ["Which task delayed my click?", ["input arrived 14:02:11.220", "→ main thread busy 180 ms: applyDiscount (cart.js:9)", "→ policy hint: long task > 50 ms — split or defer"]],
-  ["Where did replay diverge?", ["deterministic replay of session #41", "→ step 14: Date.now() differed (frozen in replay)", "→ diff exported · reduced test generated (12 lines)"]],
-];
-
-const DOM_TREE = [
-  [0, "html", 'lang="en"'], [1, "head", null], [1, "body", 'class="page dark"'],
-  [2, "nav", 'class="topnav"'], [3, "a", 'class="logo" href="/"', "Nova"],
-  [2, "main", 'class="hero"', null, true],
-  [3, "h1", 'class="title"', "Browse without the browser."],
-  [3, "p", 'class="sub"', "One bar. One keystroke. Nothing else."],
-  [3, "button", 'class="cta" data-track="hero"', "Get Turing"],
-  [2, "footer", 'class="foot"'],
-];
-
-const NET_ROWS = [
-  ["document", "shell.html", 200, "12.4 kB", 82, 2, 10, "#7aa7ff"],
-  ["fetch", "session", 200, "1.2 kB", 34, 8, 22, "#2e8dff"],
-  ["script", "app.js", 200, "84.1 kB", 130, 14, 30, "#c792ea"],
-  ["css", "tokens.css", 200, "6.3 kB", 48, 18, 12, "#7ee2a8"],
-  ["img", "hero.avif", 200, "121 kB", 210, 26, 60, "#ffb86b"],
-  ["fetch", "vitals", 200, "0.4 kB", 22, 40, 8, "#2e8dff"],
-  ["script", "tracker.js", 0, "0 B", 0, 44, 4, "#ff6b6b"],
-  ["font", "geist-mono.woff2", 200, "31 kB", 96, 48, 28, "#e2c08d"],
-  ["img", "grid.svg", 200, "2.1 kB", 18, 60, 6, "#ffb86b"],
-  ["fetch", "prefs", 304, "0.2 kB", 12, 74, 5, "#2e8dff"],
-  ["script", "analytics.js", 0, "0 B", 0, 80, 4, "#ff6b6b"],
-  ["doc", "favicon.svg", 200, "0.9 kB", 9, 92, 4, "#7aa7ff"],
-];
-
-const SRC_CODE = [
-  "import { cart } " + "from " + '"./state";',
-  '',
-  'export function applyDiscount(code) {',
-  '  const rules = cart.rules ?? [];',
-  '  const match = rules.find((r) => r.code === code);',
-  '  if (!match) return { valid: false };',
-  '',
-  '  const total = cart.subtotal * (1 - match.pct);',
-  '  cart.total = round(total);',
-  '  emit("cart:update", cart);',
-  '  return { valid: true, total: cart.total };',
-  '}',
-  '',
-  'function round(n) {',
-  '  return Math.round(n * 100) / 100;',
-  '}',
-];
+const CAUSAL_QS = DEVTOOLS_CAUSAL_QUESTIONS;
+const DOM_TREE = DEVTOOLS_DOM_TREE;
+const NET_ROWS = DEVTOOLS_NETWORK_ROWS;
+const SRC_CODE = DEVTOOLS_SOURCE_CODE;
 
 function CausalList() {
   const [open, setOpen] = useState(0);
@@ -7422,32 +7940,54 @@ function CausalList() {
 
 function InspectorDock({ tab, setTab, close }) {
   const [tall, setTall] = useState(false);
-  const [logs, setLogs] = useState([
-    ["info", "Turing shell ready in 212 ms", "boot.js:12"],
-    ["log", "session restored · 6 tabs", "session.js:41"],
-    ["warn", "prefers-reduced-motion: honoring user setting", "motion.js:8"],
-    ["error", "tracker.js blocked by Shield", "shield:1"],
-    ["log", "route → /nova/team", "router.js:77"],
-  ]);
+  const [logs, setLogs] = useState(DEFAULT_DEVTOOLS_LOGS);
   const [evalQ, setEvalQ] = useState("");
   const [netSel, setNetSel] = useState(1);
   const [domSel, setDomSel] = useState(5);
+  const networkView = buildDevtoolsNetworkView(NET_ROWS, netSel);
+  const selectedNet = networkView.selected || NET_ROWS[0];
+  const emitDevtools = (action, detail = {}) => {
+    const command = buildDevtoolsCommand(action, { tab, ...detail });
+    emitEngineCommand(command.commandType, command.payload);
+    return command;
+  };
   const runEval = () => {
-    const q = evalQ.trim(); if (!q) return;
-    const ia = instantAnswer(q);
-    const res = ia && ia.type === "answer" ? ia.text : "undefined";
-    setLogs((l) => [...l, ["echo", q, ""], ["result", res, ""]]);
+    const next = appendDevtoolsEvaluation(logs, evalQ);
+    if (!next.evaluation.accepted) return;
+    emitDevtools("evaluate", { query: next.evaluation.input });
+    setLogs(next.logs);
     setEvalQ("");
+  };
+  const resizeDock = () => setTall((value) => {
+    const next = !value;
+    emitDevtools("resize", { tall: next });
+    return next;
+  });
+  const selectDevtoolsTab = (id) => {
+    emitDevtools("selectTab", { tab: id });
+    setTab(id);
+  };
+  const selectNetworkRow = (id) => {
+    emitDevtools("selectNetwork", { id });
+    setNetSel(id);
+  };
+  const exportDiagnostic = () => {
+    const bundle = buildDevtoolsDiagnosticBundle({ logs, networkRows: NET_ROWS, selectedTab: tab });
+    emitDevtools("export", { safeBundle: true, bundle });
+  };
+  const closeDock = () => {
+    emitDevtools("close");
+    close();
   };
   return (
     <div className={"dock" + (tall ? " tall" : "")}>
       <div className="dock-h">
         {DT_TABS.map(([id, l, I]) => (
-          <button key={id} className={"dtab" + (tab === id ? " on" : "")} onClick={() => setTab(id)}><I size={13} /> {l}</button>
+          <button key={id} className={"dtab" + (tab === id ? " on" : "")} onClick={() => selectDevtoolsTab(id)}><I size={13} /> {l}</button>
         ))}
         <div style={{ marginLeft: "auto", display: "flex", gap: 2 }}>
-          <button className="ib" style={{ width: 26, height: 26 }} onClick={() => setTall((v) => !v)} title="Resize">{tall ? <ChevronDown size={14} /> : <ChevronUp size={14} />}</button>
-          <button className="ib" style={{ width: 26, height: 26 }} onClick={close}><X size={14} /></button>
+          <button className="ib" style={{ width: 26, height: 26 }} onClick={resizeDock} title="Resize">{tall ? <ChevronDown size={14} /> : <ChevronUp size={14} />}</button>
+          <button className="ib" style={{ width: 26, height: 26 }} onClick={closeDock}><X size={14} /></button>
         </div>
       </div>
 
@@ -7519,7 +8059,7 @@ function InspectorDock({ tab, setTab, close }) {
             <div className="net-hd"><span>Name</span><span>Status</span><span>Size</span><span>Time</span><span style={{ flex: 1 }}>Waterfall</span></div>
             <div className="net-list">
               {NET_ROWS.map(([type, name, st, size, ms, off, w, clr], i) => (
-                <div key={i} className={"net-row" + (i === netSel ? " on" : "") + (st === 0 ? " blk" : "")} onClick={() => setNetSel(i)}>
+                <div key={i} className={"net-row" + (i === networkView.selectedIndex ? " on" : "") + (st === 0 ? " blk" : "")} onClick={() => selectNetworkRow(i)}>
                   <span className="n mono">{name}</span>
                   <span className={"s mono" + (st === 0 ? " bad" : st === 304 ? " dim" : "")}>{st === 0 ? "blocked" : st}</span>
                   <span className="z mono">{size}</span>
@@ -7528,13 +8068,13 @@ function InspectorDock({ tab, setTab, close }) {
                 </div>
               ))}
             </div>
-            <div className="net-sum dt-dim">12 requests · 259 kB transferred · Finish 412 ms · 2 blocked by Shield</div>
+            <div className="net-sum dt-dim">{networkView.summary.label}</div>
           </div>
           <div className="dt-side">
-            <div className="dt-cap">{NET_ROWS[netSel][1]}</div>
+            <div className="dt-cap">{selectedNet[1]}</div>
             <div className="kvrow"><span>Method</span><b>GET</b></div>
-            <div className="kvrow"><span>Status</span><b>{NET_ROWS[netSel][2] || "Blocked"}</b></div>
-            <div className="kvrow"><span>Type</span><b>{NET_ROWS[netSel][0]}</b></div>
+            <div className="kvrow"><span>Status</span><b>{selectedNet[2] || "Blocked"}</b></div>
+            <div className="kvrow"><span>Type</span><b>{selectedNet[0]}</b></div>
             <div className="kvrow"><span>Remote</span><b className="mono">104.18.2.1:443 · h3</b></div>
             <div className="dt-cap" style={{ marginTop: 14 }}>Timing</div>
             {[["Queued", 4], ["DNS", 8], ["Connect", 16], ["TLS", 12], ["Waiting", 38], ["Download", 22]].map(([k, v]) => (
@@ -7640,9 +8180,9 @@ function InspectorDock({ tab, setTab, close }) {
           <div className="dt-dim" style={{ paddingBottom: 6 }}>DevTools that answer <b style={{ color: "var(--tx)" }}>why</b> — not just show state. Record/replay is deterministic; bundles are safe to share.</div>
           <CausalList />
           <div style={{ display: "flex", gap: 8, paddingTop: 10 }}>
-            <button className="hclear" style={{ height: 26 }}>● Record</button>
-            <button className="hclear" style={{ height: 26 }}>Replay</button>
-            <button className="hclear" style={{ height: 26 }}>Export safe diagnostic bundle</button>
+            <button className="hclear" style={{ height: 26 }} onClick={() => emitDevtools("record")}>● Record</button>
+            <button className="hclear" style={{ height: 26 }} onClick={() => emitDevtools("replay")}>Replay</button>
+            <button className="hclear" style={{ height: 26 }} onClick={exportDiagnostic}>Export safe diagnostic bundle</button>
           </div>
         </div>
       )}
@@ -7670,7 +8210,7 @@ const SC = [
   ["Navigate", [
     ["Command palette", ["⌘K"]], ["Just start typing", ["a…z"]],
     ["Reload page", ["⌘R"]], ["Find in page", ["⌘F"]],
-    ["Ask Turing", ["⌘E"]], ["Copy page URL", ["⇧⌘C"]],
+    ["Ask Nova", ["⌘E"]], ["Copy page URL", ["⇧⌘C"]],
     ["Bookmark page", ["⌘D"]], ["Settings", ["⌘,"]],
     ["Link hints", ["⌥⌘L"]], ["Search all tabs", ["⌥⌘A"]],
   ]],
