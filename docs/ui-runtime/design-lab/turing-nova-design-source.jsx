@@ -4070,7 +4070,7 @@ export default function Nova() {
               <div className="msep" />
               <button className="mitem" onClick={() => { savePageAsDownload(); setPageCtx(null); }}><Download size={14} /> Save page as…</button>
               <button className="mitem" onClick={() => { note("Print dialog — concept"); setPageCtx(null); }}><FileText size={14} /> Print…</button>
-              <button className="mitem" onClick={() => { note("URL copied"); setPageCtx(null); }}><Copy size={14} /> Copy page URL <span className="r">⇧⌘C</span></button>
+              <button className="mitem" onClick={() => { copyUrl(); setPageCtx(null); }}><Copy size={14} /> Copy page URL <span className="r">⇧⌘C</span></button>
               <div className="msep" />
               <button className="mitem" onClick={() => { setAi(true); setPageCtx(null); }}><Sparkles size={14} /> Ask Nova about this page <span className="r">⌘E</span></button>
               <button className="mitem" onClick={() => { translatePage(); setPageCtx(null); }}><Globe size={14} /> Translate page</button>
