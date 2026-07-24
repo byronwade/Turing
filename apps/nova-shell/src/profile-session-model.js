@@ -109,6 +109,19 @@ function sanitizeObjectMap(value) {
   return next;
 }
 
+// Domain -> number maps (e.g. per-site zoom). sanitizeObjectMap drops these
+// because it only keeps object values, so numeric maps need their own guard.
+function sanitizeNumberMap(value, min = 0.5, max = 2) {
+  const next = {};
+  for (const [key, item] of objectEntries(value).slice(0, MAX_MAP_ENTRIES)) {
+    const safeKey = text(key, 255);
+    const num = Number(item);
+    if (!safeKey || !Number.isFinite(num)) continue;
+    next[safeKey] = Math.min(max, Math.max(min, num));
+  }
+  return next;
+}
+
 function sanitizeArray(value, maxItems = MAX_LIBRARY_ITEMS) {
   if (!Array.isArray(value)) return [];
   return value
@@ -156,7 +169,7 @@ export function createProfileSessionSnapshot(state = {}, now = Date.now()) {
     flags: createSettingsFlags(state.flags),
     shieldSites: sanitizeShieldSites(state.shieldSites),
     sitePerms: sanitizeObjectMap(state.sitePerms),
-    zoomMap: sanitizeObjectMap(state.zoomMap),
+    zoomMap: sanitizeNumberMap(state.zoomMap),
     bookmarks: sanitizeArray(state.bookmarks),
     reading: sanitizeArray(state.reading),
     notesBySpace: sanitizeNotes(state.notesBySpace),

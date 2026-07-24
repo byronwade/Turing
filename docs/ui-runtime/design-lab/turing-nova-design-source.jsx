@@ -4342,7 +4342,8 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
           {!lo && !frameErr && <div className="live-load"><i className="tspin" /> Loading live page — {d}</div>}
           <iframe className="live-fr" key={live + "#" + frameRetry} src={live} title={d} onLoad={() => { setLo(true); setFrameErr(null); reportLoad("finish", { status: "complete", lifecycle: "attached" }); }}
             onError={() => { setFrameErr({ code: "frame-error", message: "The embedded browser surface reported a load error." }); reportLoad("fail", { status: "error", lifecycle: "attached", errorCode: "frame-error" }); }}
-            sandbox="allow-scripts allow-same-origin allow-popups allow-forms" referrerPolicy="no-referrer" />
+            sandbox="allow-scripts allow-same-origin allow-popups allow-forms" referrerPolicy="no-referrer"
+            style={zoom && zoom !== 1 ? { zoom, width: `${100 / zoom}%`, height: `${100 / zoom}%` } : undefined} />
           {frameErr && (
             <div className="live-error">
               <div className="box">
