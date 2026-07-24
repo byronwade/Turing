@@ -34,7 +34,6 @@ const DANGEROUS_EXTENSIONS = new Set([
   "sh",
   "vbs",
 ]);
-const downloadLookup = new WeakMap();
 
 function text(value, max = MAX_NAME) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -165,7 +164,7 @@ export function downloadHostCommand(action, item = {}, detail = {}) {
 }
 
 function updateItem(item, patch) {
-  const next = Object.assign(item, patch);
+  const next = { ...item, ...patch };
   next.receivedBytes = bytes(next.receivedBytes);
   next.totalBytes = bytes(next.totalBytes);
   next.pct = downloadPercent(next.receivedBytes, next.totalBytes);
@@ -177,22 +176,45 @@ function updateItem(item, patch) {
   return next;
 }
 
-function lookupForItems(items) {
-  if (!Array.isArray(items)) return new Map();
-  const cached = downloadLookup.get(items);
-  if (cached && cached.length === items.length) return cached.map;
+// Downloads are addressed by id or display name. The cache is keyed on array
+// identity ALONE — an earlier version also accepted it whenever the length
+// matched, which let updates land on an item that was no longer in the list.
+// Callers own the array they pass (the shell hands in a copy); this function
+// updates it in place, which is what keeps a 5000-item list cheap.
+const downloadLookup = new WeakMap();
+
+function buildDownloadLookup(items) {
   const map = new Map();
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
     if (item?.id) map.set(item.id, item);
     if (item?.n) map.set(item.n, item);
   }
-  downloadLookup.set(items, { length: items.length, map });
+  downloadLookup.set(items, map);
   return map;
 }
 
-function rememberLookup(items, map) {
-  if (Array.isArray(items)) downloadLookup.set(items, { length: items.length, map });
+function lookupForItems(items) {
+  if (!Array.isArray(items)) return new Map();
+  return downloadLookup.get(items) || buildDownloadLookup(items);
+}
+
+// Resolve to a position, never to a bare object: anything the cache hands back
+// is confirmed to still be in the array, and a stale miss rebuilds once.
+function locateDownload(items, id) {
+  if (!id || !Array.isArray(items)) return { index: -1, item: null, lookup: new Map() };
+  const lookup = lookupForItems(items);
+  const item = lookup.get(id);
+  // A miss is authoritative: this map is kept in step with every mutation below.
+  if (!item) return { index: -1, item: null, lookup };
+  const index = items.indexOf(item);
+  if (index >= 0) return { index, item, lookup };
+  // Hit on something no longer in the array — the caller changed it underneath
+  // us. Rebuild once rather than updating a detached object.
+  const fresh = buildDownloadLookup(items);
+  const refreshed = fresh.get(id);
+  const freshIndex = refreshed ? items.indexOf(refreshed) : -1;
+  return { index: freshIndex, item: freshIndex >= 0 ? refreshed : null, lookup: fresh };
 }
 
 export function applyDownloadEvent(items = [], event = {}) {
@@ -201,16 +223,15 @@ export function applyDownloadEvent(items = [], event = {}) {
   // so pause/resume/retry/remove silently did nothing.
   const id = text(event.id || event.name, MAX_DOWNLOAD_ID);
   const action = text(event.action || event.type, 32);
-  const lookup = lookupForItems(items);
   if (action === "start") {
     const created = createDownloadItem(event, id || undefined, event.now || Date.now());
     if (!created.ok) return { items, changed: false, reason: created.reason };
-    const duplicate = lookup.get(created.item.id);
-    if (duplicate) {
-      const duplicateIndex = items.indexOf(duplicate);
-      if (duplicateIndex >= 0) items.splice(duplicateIndex, 1);
-      if (duplicate.id) lookup.delete(duplicate.id);
-      if (duplicate.n) lookup.delete(duplicate.n);
+    const existing = locateDownload(items, created.item.id);
+    const lookup = existing.lookup;
+    if (existing.index >= 0) {
+      items.splice(existing.index, 1);
+      if (existing.item.id) lookup.delete(existing.item.id);
+      if (existing.item.n) lookup.delete(existing.item.n);
     }
     items.unshift(created.item);
     if (created.item.id) lookup.set(created.item.id, created.item);
@@ -220,11 +241,13 @@ export function applyDownloadEvent(items = [], event = {}) {
       if (removed?.id) lookup.delete(removed.id);
       if (removed?.n) lookup.delete(removed.n);
     }
-    rememberLookup(items, lookup);
+    downloadLookup.set(items, lookup);
     return { items, changed: true, item: created.item, reason: created.reason };
   }
-  const item = lookup.get(id);
-  if (!item) return { items, changed: false, reason: "not-found" };
+  const located = locateDownload(items, id);
+  const index = located.index;
+  if (index < 0) return { items, changed: false, reason: "not-found" };
+  const item = located.item;
   let patch = null;
   if (action === "progress") patch = { st: "active", receivedBytes: event.receivedBytes, totalBytes: event.totalBytes ?? item.totalBytes };
   else if (action === "pause") patch = { st: "paused" };
@@ -234,15 +257,18 @@ export function applyDownloadEvent(items = [], event = {}) {
   else if (action === "fail") patch = { st: "failed", error: text(event.error, 120) || "download-failed" };
   else if (action === "complete") patch = { st: "done", receivedBytes: event.totalBytes ?? item.totalBytes ?? item.receivedBytes, totalBytes: event.totalBytes ?? item.totalBytes };
   else if (action === "remove") {
-    const index = items.indexOf(item);
-    if (index >= 0) items.splice(index, 1);
-    if (item.id) lookup.delete(item.id);
-    if (item.n) lookup.delete(item.n);
-    rememberLookup(items, lookup);
+    items.splice(index, 1);
+    if (item.id) located.lookup.delete(item.id);
+    if (item.n) located.lookup.delete(item.n);
     return { items, changed: true, reason: "removed" };
   }
   if (!patch) return { items, changed: false, reason: "unknown-action" };
+  // Replace rather than mutate in place: the old object may still be referenced
+  // by a previous snapshot, and rewriting it would retroactively change history.
   const nextItem = updateItem(item, patch);
+  items[index] = nextItem;
+  if (nextItem.id) located.lookup.set(nextItem.id, nextItem);
+  if (nextItem.n) located.lookup.set(nextItem.n, nextItem);
   return { items, changed: true, item: nextItem, reason: action };
 }
 

@@ -370,12 +370,16 @@ export function applyHistoryTrailJumpState({
     return { ...tab, url: entry.url, title: entry.title || entry.url, heat: 0 };
   });
   if (!changed) return null;
+  // safeIndex points into trailStack, but the stored stack drops url-less
+  // entries — reusing it could land past the end, which made the next Back
+  // step re-navigate to the page the user was already on.
+  const storedIndex = trailStack.slice(0, safeIndex).filter((item) => item?.url).length;
   return {
     entry,
     tabs: nextTabs,
     histories: {
       ...histories,
-      [activeTabId]: { stack: historyStack, i: safeIndex },
+      [activeTabId]: { stack: historyStack, i: storedIndex },
     },
   };
 }

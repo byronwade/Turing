@@ -237,11 +237,22 @@ export function buildBrowserSessionView({ tabs = [], activeTabId = null, maxActi
 export function updateTabLoadStatus(tabs = [], tabId, status, detail = {}) {
   const allowed = new Set(["loading", "complete", "error", "suspended"]);
   if (!allowed.has(status)) return tabs;
-  return tabs.map((tab) => (
-    tab.id === tabId
-      ? { ...tab, status, loadMs: detail.loadMs, errorCode: detail.errorCode }
-      : tab
-  ));
+  const has = (key) => Object.prototype.hasOwnProperty.call(detail, key);
+  return tabs.map((tab) => {
+    if (tab.id !== tabId) return tab;
+    const next = { ...tab, status };
+    if (status === "loading") {
+      // A fresh attempt clears the previous outcome.
+      next.loadMs = detail.loadMs;
+      next.errorCode = detail.errorCode;
+      return next;
+    }
+    // Otherwise keep what we know: suspending a tab (or any event that omits
+    // these) must not erase how long the page took or why it failed.
+    if (has("loadMs")) next.loadMs = detail.loadMs;
+    if (has("errorCode")) next.errorCode = detail.errorCode;
+    return next;
+  });
 }
 
 export function statusForBrowserLoadAction(action = "") {

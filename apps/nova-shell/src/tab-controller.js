@@ -4,6 +4,7 @@ import {
   buildBrowserSurfaceCommand,
   buildNavigationLoadPatch,
 } from "./browser-session-model.js";
+import { adblockOptionsForUrl } from "./navigation-controller.js";
 import { measureShellLoadDispatch } from "./load-performance.js";
 import {
   agentOpenTabState,
@@ -83,6 +84,8 @@ export function useTabLifecycleController({
   setView,
   sweep,
   tabsRef,
+  adblock = false,
+  shieldSites,
 }) {
   const [closingIds] = useState(() => new Set());
 
@@ -191,7 +194,12 @@ export function useTabLifecycleController({
   }, [createId, newTabTitle, setActive, setConfirmClose, setLastSession, setSplitId, setTabs, setView, tabsRef]);
 
   const openInNew = useCallback((url) => {
-    const loadPatch = buildNavigationLoadPatch({ kind: "open-new", url });
+    // Same shield decision as navigate/reload/history — without this, a URL the
+    // address bar refuses to load opened normally via "open in new tab".
+    const loadPatch = buildNavigationLoadPatch(
+      { kind: "open-new", url },
+      adblockOptionsForUrl(url, adblock, shieldSites || {}),
+    );
     const tab = createOpenedTab(createId(), url, loadPatch);
     const loadCommand = buildBrowserLoadCommand("start", {
       tab,
@@ -213,7 +221,7 @@ export function useTabLifecycleController({
     setCmd(false);
     record(tab.id, "newtab", tab.url, tab.title);
     sweep();
-  }, [createId, emitEngineCommand, record, setActive, setCmd, setTabs, setView, sweep]);
+  }, [adblock, shieldSites, createId, emitEngineCommand, record, setActive, setCmd, setTabs, setView, sweep]);
 
   const agentOpen = useCallback((url) => {
     const next = agentOpenTabState(tabsRef.current, url, createId() + Math.floor(Math.random() * 100));

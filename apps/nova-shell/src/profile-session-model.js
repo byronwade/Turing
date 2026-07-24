@@ -73,12 +73,27 @@ function sanitizeTabHistories(histories, tabs) {
   const next = {};
   for (const [id, history] of objectEntries(histories).slice(0, MAX_TABS)) {
     if (!allowedIds.has(String(id))) continue;
-    const stack = Array.isArray(history?.stack)
-      ? history.stack.map(sanitizeHistoryEntry).filter(Boolean).slice(-MAX_HISTORY_PER_TAB)
-      : [];
-    if (!stack.length) continue;
-    const index = Math.max(0, Math.min(stack.length - 1, Math.floor(Number(history.i ?? stack.length - 1))));
-    next[id] = { stack, i: index };
+    // The saved index points into the ORIGINAL stack, so it has to be rebased
+    // through the same drop+truncate the entries go through. Merely clamping it
+    // (the previous behaviour) silently pointed at a different page, so back and
+    // forward after a session restore landed somewhere else entirely.
+    const rawStack = Array.isArray(history?.stack) ? history.stack : [];
+    const kept = [];
+    for (let position = 0; position < rawStack.length; position += 1) {
+      const entry = sanitizeHistoryEntry(rawStack[position]);
+      if (entry) kept.push({ entry, position });
+    }
+    const windowed = kept.slice(-MAX_HISTORY_PER_TAB);
+    if (!windowed.length) continue;
+    const requested = Math.max(0, Math.floor(Number(history?.i ?? rawStack.length - 1)) || 0);
+    let index = -1;
+    for (let slot = 0; slot < windowed.length; slot += 1) {
+      if (windowed[slot].position <= requested) index = slot;
+    }
+    // Everything at or before the saved position was dropped: start at the
+    // oldest surviving entry rather than guessing forward.
+    if (index === -1) index = 0;
+    next[id] = { stack: windowed.map((item) => item.entry), i: index };
   }
   return Object.keys(next).length ? next : tabHistoriesFor(tabs);
 }

@@ -42,7 +42,9 @@ function updateTabById(tabs, id, update) {
   return next;
 }
 
-function adblockOptionsForUrl(url, adblock, shieldSites = {}) {
+// Exported so every path that opens a page (including "open in new tab") runs
+// the same shield decision — one of them used to skip it entirely.
+export function adblockOptionsForUrl(url, adblock, shieldSites = {}) {
   const domain = normalizeSiteDomain(url);
   return {
     adblock: {

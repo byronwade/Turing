@@ -21,6 +21,7 @@ import {
   togglePinTabState,
   visibleTabBudgetForWidth,
 } from "../../../apps/nova-shell/src/tab-model.js";
+import { copyTextToClipboard, copyTextWithNotice } from "../../../apps/nova-shell/src/clipboard.js";
 import { useTabLifecycleController } from "../../../apps/nova-shell/src/tab-controller.js";
 import { useNavigationController } from "../../../apps/nova-shell/src/navigation-controller.js";
 import { detectHostPlatform, forcedWindowFrameState, isWindowMaximizedLike, windowCommandType, windowFrameState } from "../../../apps/nova-shell/src/platform-chrome.js";
@@ -2184,6 +2185,15 @@ export default function Nova() {
   const [modHeld, setModHeld] = useState(false);        // ⌘ held → tab number hints
   const [glance, setGlance] = useState(null);           // hold a chip → peek that page
   const glanceT = useRef(null); const heldRef = useRef(false);
+  // End a press-and-hold. heldRef tells the click handler "this release was a
+  // hold, not a click", and it used to be cleared ONLY by that click — so a hold
+  // that ended by leaving the control (or a cancelled drag) left it stuck true
+  // and silently swallowed the user's next click on any tab or on Back. The
+  // reset is deferred a tick so a real click still sees the flag first.
+  const releaseHold = useCallback(() => {
+    clearTimeout(glanceT.current);
+    setTimeout(() => { heldRef.current = false; }, 0);
+  }, []);
   const [renameId, setRenameId] = useState(null);       // double-click chip → name it
   const [sweepClr, setSweepClr] = useState("ac");       // semantic loading sweep
   const [autoHide, setAutoHide] = useState(false);      // auto-zen on scroll
@@ -2559,6 +2569,28 @@ export default function Nova() {
       note("Saved " + name + " to Downloads");
     }
   }, [flags.askDownload, note]);
+  // Generic "this text became a file" save, so export buttons can report a real
+  // Downloads entry instead of only claiming one.
+  const saveTextAsDownload = useCallback((name, text, origin = "nova") => {
+    const body = String(text || "");
+    if (!name || !body) { note("Nothing to export"); return false; }
+    setDownloads((xs) => {
+      const result = applyDownloadEvent(xs.slice(), {
+        action: "start",
+        id: "dl-export-" + name + "-" + xs.length,
+        url: "nova://export/" + name,
+        suggestedName: name,
+        origin,
+        totalBytes: body.length,
+        receivedBytes: body.length,
+        status: "done",
+        targetPath: "~/Downloads/" + name,
+      });
+      return result.changed ? [...result.items] : xs;
+    });
+    note("Saved " + name + " to Downloads");
+    return true;
+  }, [note]);
   const [peekUrl, setPeekUrl] = useState(null);
   const [sideOpen, setSideOpen] = useState(true);
   const sideRef = useRef(null);
@@ -2768,11 +2800,12 @@ export default function Nova() {
 
   // ---- Profiles (Chrome): cosmetic separation, honest copy ----
   const [profile, setProfile] = useState(() => bootProfile?.profileName || "Byron");
+  const [sessionSaveError, setSessionSaveError] = useState(null);
   const profileSaveTimer = useRef(null);
   useEffect(() => {
     clearTimeout(profileSaveTimer.current);
     profileSaveTimer.current = setTimeout(() => {
-      saveProfileSessionSnapshot(browserProfileStorage(), {
+      const saved = saveProfileSessionSnapshot(browserProfileStorage(), {
         tabs,
         activeTabId: active,
         tabHistories,
@@ -2793,6 +2826,15 @@ export default function Nova() {
         density,
         tabPosition: tabPos,
         chromeLayout,
+      });
+      // The model reports quota / over-size / unavailable-storage failures, and
+      // dropping them meant the session silently stopped persisting and was
+      // gone at next launch. Surface it once per change of state instead.
+      setSessionSaveError((current) => {
+        const reason = saved?.ok ? null : (saved?.reason || "save-failed");
+        if (current === reason) return current;
+        if (reason) note("Session isn’t saving (" + reason + ") — open tabs may not be restored");
+        return reason;
       });
     }, 250);
     return () => clearTimeout(profileSaveTimer.current);
@@ -3137,6 +3179,8 @@ export default function Nova() {
     reopenTab,
   } = useTabLifecycleController({
     activeRef,
+    adblock: flags.adblock,
+    shieldSites,
     closeRef,
     closedRef,
     createId: uid,
@@ -3344,8 +3388,7 @@ export default function Nova() {
   const copyUrl = useCallback(() => {
     const t = tabsRef.current.find((x) => x.id === activeRef.current);
     emitEngineCommand("navigation.copy-url", { id: t && t.id, url: t && t.url });
-    try { navigator.clipboard && navigator.clipboard.writeText("https://" + t.url); } catch { }
-    note("Address copied");
+    copyTextWithNotice("https://" + t.url, "Address copied", note);
     setCmd(false);
   }, [note]);
 
@@ -3354,8 +3397,7 @@ export default function Nova() {
     const command = buildCurlCommand(t);
     if (!command) { note("Open a site to copy as cURL"); setCmd(false); return; }
     emitEngineCommand("navigation.copy-curl", { id: t.id, url: t.url, command });
-    try { navigator.clipboard && navigator.clipboard.writeText(command); } catch { }
-    note("cURL command copied");
+    copyTextWithNotice(command, "cURL command copied", note);
     setCmd(false);
   }, [note]);
 
@@ -3566,7 +3608,7 @@ export default function Nova() {
             <button className={"ib" + (canBack ? "" : " off")}
               onClick={() => { if (heldRef.current) { heldRef.current = false; return; } canBack && goHist(-1); }}
               onMouseDown={() => { glanceT.current = setTimeout(() => { heldRef.current = true; setPop("trail"); }, 400); }}
-              onMouseUp={() => clearTimeout(glanceT.current)} onMouseLeave={() => clearTimeout(glanceT.current)}
+              onMouseUp={() => releaseHold()} onMouseLeave={() => releaseHold()}
               title="Back · hold for trail"><ArrowLeft size={16} /></button>
             <button className={"ib" + (canFwd ? "" : " off")} onClick={() => canFwd && goHist(1)} title="Forward"><ArrowRight size={16} /></button>
             <button className="ib" title="Reload page" onClick={() => reloadTab()}><RotateCw size={16} /></button>
@@ -3630,8 +3672,8 @@ export default function Nova() {
                     selectTab(t);
                   }}
                   onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(t.id, e); return; } if (e.button === 0 && !on) glanceT.current = setTimeout(() => { heldRef.current = true; setGlance(t); }, 320); }}
-                  onMouseUp={() => { clearTimeout(glanceT.current); setGlance(null); }}
-                  onMouseLeave={() => { clearTimeout(glanceT.current); setGlance(null); }}
+                  onMouseUp={() => { releaseHold(); setGlance(null); }}
+                  onMouseLeave={() => { releaseHold(); setGlance(null); }}
                   onSecurityClick={(e) => { e.stopPropagation(); setPop(pop === "security" ? null : "security"); }}
                   onAudioToggle={(e) => { e.stopPropagation(); note(t.audio === "muted" ? "Unmuted" : "Muted"); setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, audio: x.audio === "muted" ? "on" : "muted" } : x)); }}
                   onClose={(e) => closeTab(t.id, e)} />
@@ -3788,7 +3830,7 @@ export default function Nova() {
             onLittle={(u) => setLittle({ url: u })} onBrowserLoad={activeLoadEvent} />)}
         {view === "settings" && <SettingsPage sec={setSec} setSec={setSetSec} flags={flags} toggle={toggle} tabPos={tabPos} setTabPos={setTabPos} textScale={textScale} setTextScale={setTextScale} theme={theme} setTheme={setTheme}
           studio={{ themeId, applyPreset, customVars, setCustomVars, fontSans, setFontSans, fontMono, setFontMono, density, setDensity, chromeLayout, setChromeLayout, radius, setRadius, note }} landing={landing} setLanding={setLanding}
-          vault={vault} setVault={setVault} vaultLocked={vaultLocked} setVaultLocked={setVaultLocked} note={note} go={go}
+          vault={vault} setVault={setVault} vaultLocked={vaultLocked} setVaultLocked={setVaultLocked} note={note} go={go} onSaveText={saveTextAsDownload}
           tabs={tabs} spaces={spaces} spaceId={spaceId} reading={reading} notesBySpace={notesBySpace} layouts={layouts} sched={sched} setSched={setSched}
           shellData={shellData}
           agentLog={agentLog} setAgentLog={setAgentLog} agentCaps={agentCaps} setAgentCaps={setAgentCaps}
@@ -4868,7 +4910,7 @@ const SET_NAV = [
   { g: "", items: [["about", "About Nova", Circle]] },
 ];
 
-function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale, setTextScale, theme, setTheme, studio, landing, setLanding, vault, setVault, vaultLocked, setVaultLocked, note, go, tabs, spaces, spaceId, reading, notesBySpace, layouts, sched, setSched, shellData, onRunSchedule, agentLog, setAgentLog, agentCaps, setAgentCaps, watches, setWatches, conns, setConns }) {
+function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale, setTextScale, theme, setTheme, studio, landing, setLanding, vault, setVault, vaultLocked, setVaultLocked, note, go, tabs, spaces, spaceId, reading, notesBySpace, layouts, sched, setSched, shellData, onRunSchedule, agentLog, setAgentLog, agentCaps, setAgentCaps, watches, setWatches, conns, setConns, onSaveText }) {
   const [navQ, setNavQ] = useState("");
   const filteredNav = useMemo(() => filterSettingsNavigation(SET_NAV, navQ), [navQ]);
   return (
@@ -4904,7 +4946,7 @@ function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale
           {sec === "appearance" && <AppearanceSec tabPos={tabPos} setTabPos={setTabPos} flags={flags} toggle={toggle} textScale={textScale} setTextScale={setTextScale} theme={theme} setTheme={setTheme} studio={studio} landing={landing} setLanding={setLanding} />}
           {sec === "general" && <GeneralSec flags={flags} toggle={toggle} />}
           {sec === "workspace" && <WorkspaceSec tabs={tabs} spaces={spaces} spaceId={spaceId} reading={reading} notesBySpace={notesBySpace} layouts={layouts}
-            agentCaps={agentCaps} watches={watches} agentLog={agentLog} note={note} />}
+            agentCaps={agentCaps} watches={watches} agentLog={agentLog} note={note} onSaveText={onSaveText} />}
           {sec === "passwords" && <PasswordsSec vault={vault} setVault={setVault} locked={vaultLocked} setLocked={setVaultLocked} note={note} go={go} flags={flags} toggle={toggle} />}
           {sec === "autofill" && <AutofillSec flags={flags} toggle={toggle} />}
           {sec === "search" && <SearchSec flags={flags} toggle={toggle} />}
@@ -5181,7 +5223,7 @@ function ThemeStudio({ themeId, applyPreset, customVars, setCustomVars, fontSans
           <div className="th-json-bar">
             {err ? <span className="mono" style={{ color: "var(--bad)", fontSize: 11 }}>invalid JSON — nothing applied</span>
                  : <span className="mono" style={{ fontSize: 10.5, color: "var(--tx3)" }}>changes apply live · exportable · shareable</span>}
-            <button className="hclear" style={{ marginLeft: "auto", height: 26 }} onClick={() => { navigator.clipboard?.writeText(json); note("theme.json copied — share it"); }}>Export</button>
+            <button className="hclear" style={{ marginLeft: "auto", height: 26 }} onClick={() => { copyTextWithNotice(json, "theme.json copied — share it", note); }}>Export</button>
             <button className="hclear" style={{ height: 26, color: "var(--ac)" }} onClick={apply}>Apply</button>
           </div>
         </div>
@@ -5456,13 +5498,9 @@ function HistoryPage({ entries = HISTORY, onDel, onBulkDel, onOpen, note }) {
           <button className="hclear" onClick={async () => {
             const urls = entries.filter((e) => sel.has(e.id)).map((e) => e.u).filter(Boolean);
             if (!urls.length) { note && note("Nothing to copy"); return; }
-            try {
-              await navigator.clipboard.writeText(urls.join("\n"));
-              note && note(urls.length + " link" + (urls.length === 1 ? "" : "s") + " copied");
-              setSel(new Set());
-            } catch {
-              note && note("Couldn't copy — clipboard unavailable");
-            }
+            const label = urls.length + " link" + (urls.length === 1 ? "" : "s") + " copied";
+            const result = await copyTextWithNotice(urls.join("\n"), label, note);
+            if (result.ok) setSel(new Set());
           }}>Copy links</button>
           <button className="hclear" style={{ color: "var(--bad)" }} onClick={() => { const ids = [...sel]; onBulkDel ? onBulkDel(ids) : ids.forEach(onDel); note && note("Removed " + ids.length + " entries"); setSel(new Set()); }}>Remove</button>
           <button className="x" onClick={() => setSel(new Set())}><X size={13} /></button>
@@ -5788,7 +5826,7 @@ function PasswordsSec({ vault, setVault, locked, setLocked, note, go, flags, tog
   const [gpw, setGpw] = useState(() => genPw(20, true, true, true));
   const view = buildVaultView(vault, { query: q, locked });
   const h = view.health;
-  const copy = (t, msg) => { try { navigator.clipboard && navigator.clipboard.writeText(t); } catch (e) {} note(msg); };
+  const copy = (t, msg) => { copyTextWithNotice(t, msg, note); };
   const shown = view.shown;
 
   if (locked) {
@@ -5890,7 +5928,7 @@ function PasswordsSec({ vault, setVault, locked, setLocked, note, go, flags, tog
 }
 function VaultPop({ vault, locked, setLocked, dom, note, go, onFill }) {
   const matches = vaultMatchesForDomain(vault, dom);
-  const copy = (t, m) => { try { navigator.clipboard && navigator.clipboard.writeText(t); } catch (e) {} note(m); };
+  const copy = (t, m) => { copyTextWithNotice(t, m, note); };
   return (
     <div className="pop" style={{ top: 4, right: 46, width: 300 }}>
       <div className="pop-h">
@@ -6394,7 +6432,7 @@ function FocusPanel({ mins, setMins, running, setRunning, left, goal, setGoal, o
 }
 
 /* ---------- workspace export (.turing) ---------- */
-function WorkspaceSec({ tabs, spaces, spaceId, reading, notesBySpace, layouts, agentCaps, watches, agentLog, note }) {
+function WorkspaceSec({ tabs, spaces, spaceId, reading, notesBySpace, layouts, agentCaps, watches, agentLog, note, onSaveText }) {
   const [inc, setInc] = useState({ tabs: true, spaces: true, reading: true, notes: true, layouts: true, agents: true, vault: false });
   const doc = useMemo(() => {
     return buildWorkspaceExport({
@@ -6435,8 +6473,11 @@ function WorkspaceSec({ tabs, spaces, spaceId, reading, notesBySpace, layouts, a
         <pre className="wsjson mono">{json.length > 1800 ? json.slice(0, 1800) + "\n  …" : json}</pre>
         <div className="ws-act">
           <span className="mono">{(json.length / 1024).toFixed(1)} KB</span>
-          <button className="btn gho" onClick={() => { try { navigator.clipboard && navigator.clipboard.writeText(json); } catch (e) {} note("Copied workspace.turing"); }}><Copy size={13} />Copy</button>
-          <button className="btn-pri" onClick={() => note("Saved workspace.turing to Downloads")}><Download size={13} />Export</button>
+          <button className="btn gho" onClick={() => { copyTextWithNotice(json, "Copied workspace.turing", note); }}><Copy size={13} />Copy</button>
+          <button className="btn-pri" onClick={() => {
+            if (onSaveText) onSaveText("workspace.turing", json, "nova");
+            else note("Export needs the downloads surface — open Downloads and retry");
+          }}><Download size={13} />Export</button>
         </div>
       </div>
       <div className="sect"><div className="sect-h">Import</div>
@@ -7225,11 +7266,16 @@ function startPointerDrag(e, { threshold = 5, onStart, onMove, onEnd }) {
   const up = (ev) => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
     document.body.classList.remove("tdrag");
     onEnd && onEnd(ev, started);
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
+  // Without this, a cancelled gesture (touch interruption, window losing the
+  // pointer) never runs onEnd: the move listener and the "tdrag" body class
+  // leak, and the press-and-hold flag stays set, eating the next click.
+  window.addEventListener("pointercancel", up);
   return true;
 }
 
@@ -7258,7 +7304,7 @@ function ErrorPage({ tab, onRetry, onResources, note }) {
       <div className="err-s">{errorView.desc}</div>
       <div className="err-acts">
         <button className="btn-pri" onClick={onRetry}>Try again <span className="kbd">⌘R</span></button>
-        <button className="hclear" onClick={() => note("Address copied")}>Copy address</button>
+        <button className="hclear" onClick={() => copyTextWithNotice("https://" + tab.url, "Address copied", note)}>Copy address</button>
         <button className="hclear" onClick={onResources}>Open Resources</button>
       </div>
       <div className="err-note"><Check size={12} color="var(--good)" /> This tab’s state is snapshotted — nothing was lost.</div>
@@ -7337,6 +7383,8 @@ function SpaceInspector({ space, tabsN, close, onShare, onTimeMachine, onExport 
   );
 }
 
+const SHARE_LINK = "turing.app/s/wade-q3-invoicing";
+
 function ShareSheet({ space, close, note }) {
   const [revoked, setRevoked] = useState(false);
   const [inc, setInc] = useState({ tabs: true, folders: true, notes: true, cookies: false, creds: false, history: false });
@@ -7354,10 +7402,15 @@ function ShareSheet({ space, close, note }) {
           <Row k="tabs" l="Tabs & layout" /><Row k="folders" l="Folders & pins" /><Row k="notes" l="Notes & citations" />
           <Row k="cookies" l="Cookies" lock /><Row k="creds" l="Credentials" lock /><Row k="history" l="Private history" lock />
         </div>
-        <div className={"sh-link mono" + (revoked ? " dead" : "")}>{revoked ? "link revoked — viewers lost access" : "turing.app/s/wade-q3-invoicing"}</div>
+        <div className={"sh-link mono" + (revoked ? " dead" : "")}>{revoked ? "link revoked — viewers lost access" : SHARE_LINK}</div>
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
           <button className="hclear" style={{ color: "var(--bad)" }} onClick={() => { setRevoked(true); note("Share link revoked"); }}>Revoke</button>
-          <button className="btn-pri" onClick={() => { note("Live link copied — updates follow"); close(); }}>Copy live link <span className="kbd">↵</span></button>
+          <button className="btn-pri" onClick={async () => {
+            // Only close once the link is really on the clipboard — closing on a
+            // failed copy left the user with neither the link nor the sheet.
+            const result = await copyTextWithNotice(SHARE_LINK, "Live link copied — updates follow", note);
+            if (result.ok) close();
+          }} disabled={revoked}>Copy live link <span className="kbd">↵</span></button>
         </div>
       </div>
     </div>
@@ -7542,7 +7595,7 @@ function CodeBlock({ code }) {
     <div className="ai-pre">
       <div className="ai-pre-h">
         <span className="mono">{lang || "text"}</span>
-        <button onClick={() => { try { navigator.clipboard && navigator.clipboard.writeText(body); } catch (e) {} setOk(true); setTimeout(() => setOk(false), 1200); }}>
+        <button onClick={() => { copyTextToClipboard(body).then((r) => { if (!r.ok) return; setOk(true); setTimeout(() => setOk(false), 1200); }); }}>
           {ok ? <Check size={10} /> : <Copy size={10} />}{ok ? "Copied" : "Copy"}
         </button>
       </div>
@@ -7765,15 +7818,19 @@ function AskNova({ tabs, activeTab, msgs, setMsgs, close, onOpen, onOpenNew, onA
     setMsgs((m) => [...m, { role: "user", txt: text || "Compare these", ctx, atts }]);
     setQ(""); setCtxTabs([]); setAtts([]); setMenu(null); setBusy(true);
     if (aiInRef.current) aiInRef.current.style.height = "auto";
-    setTimeout(() => { const r = reply(text, ctx); stream(r.txt, r); }, 420);
+    // Tracked in streamRef so switching threads / starting a new chat cancels
+    // it — an untracked timer used to deliver this answer into whatever
+    // conversation was open when it fired, and the persistence effect then
+    // wrote it permanently into that thread.
+    streamRef.current = setTimeout(() => { const r = reply(text, ctx); stream(r.txt, r); }, 420);
   };
   const regen = (i) => {
     const prev = [...msgs.slice(0, i)].reverse().find((m) => m.role === "user");
     if (!prev) return;
     setMsgs((m) => m.slice(0, i)); setBusy(true);
-    setTimeout(() => { const r = reply(prev.txt, prev.ctx || []); stream(r.txt, r); }, 300);
+    streamRef.current = setTimeout(() => { const r = reply(prev.txt, prev.ctx || []); stream(r.txt, r); }, 300);
   };
-  const copyMsg = (t, i) => { try { navigator.clipboard && navigator.clipboard.writeText(t); } catch (e) {} setCopied(i); setTimeout(() => setCopied(null), 1200); };
+  const copyMsg = (t, i) => { copyTextToClipboard(t).then((r) => { if (!r.ok) return; setCopied(i); setTimeout(() => setCopied(null), 1200); }); };
   const feedback = (i, v) => setMsgs((m) => m.map((x, j) => (j === i ? { ...x, fb: x.fb === v ? 0 : v } : x)));
   const newChat = () => { clearTimeout(streamRef.current); setStreaming(false); setBusy(false); setMsgs([]); setCurId(null); setCtxTabs([]); setAtts([]); setQ(""); setMenu(null); setDrawer(false); };
   const openThread = (t) => { clearTimeout(streamRef.current); setStreaming(false); setBusy(false); setCurId(t.id); setMsgs(t.msgs || []); setDrawer(false); };
