@@ -1,3 +1,5 @@
+import { loopbackEngineEndpoint } from "./engine-bridge.js";
+
 const RUNTIME_READY_PREFIX = "TURING_RUNTIME_READY";
 const MAX_OBSERVABILITY_EVENTS = 256;
 const MAX_FEATURE_TIMINGS = 128;
@@ -156,12 +158,17 @@ export function emitRuntimeReady(bridgeEnabled, runtime = window.__TURING_RUNTIM
     runtime.tokensSha256,
   ].join("\t");
   try {
-    const endpoint = new URL(window.location.href).searchParams.get("turing_engine_http");
-    if (endpoint && endpoint.startsWith("http://127.0.0.1:") && typeof fetch === "function") {
+    const params = new URL(window.location.href).searchParams;
+    // Same parsed check as the engine bridge: a startsWith test accepts
+    // "http://127.0.0.1:1@evil.example/" as loopback.
+    const endpoint = loopbackEngineEndpoint(params.get("turing_engine_http"));
+    const token = params.get("turing_engine_token") || "";
+    if (endpoint && typeof fetch === "function") {
       fetch(endpoint, {
         method: "POST",
         mode: "no-cors",
         keepalive: true,
+        headers: token ? { "x-turing-engine-token": token } : undefined,
         body: record,
       }).catch(() => {});
     }

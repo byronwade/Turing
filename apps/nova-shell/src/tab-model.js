@@ -67,7 +67,9 @@ export function cleanTabUrl(url) {
 // nova:// internal pages are secure. Derived from the raw URL before the scheme
 // is stripped by cleanTabUrl.
 export function deriveTabSecurity(url) {
-  return !/^http:\/\//i.test(String(url || ""));
+  // Trim first: a pasted " http://evil.example" would otherwise miss the test
+  // and be shown with the secure padlock.
+  return !/^http:\/\//i.test(String(url || "").trim());
 }
 
 export function createNewTab(id, overrides = {}) {
@@ -504,7 +506,11 @@ export function agentOpenTabState(tabs, url, newTabId) {
   const domain = clean.split("/")[0];
   if (tabs.some((tab) => tab.url.split("/")[0] === domain)) return null;
   return {
-    tab: createOpenedTab(newTabId, clean),
+    // Pass the RAW url: createOpenedTab cleans it itself, and it derives the
+    // security state from the scheme. Handing it the already-cleaned value
+    // stripped "http://" first, so every agent-opened page — including plain
+    // HTTP — claimed a secure connection.
+    tab: createOpenedTab(newTabId, url),
     domain,
   };
 }

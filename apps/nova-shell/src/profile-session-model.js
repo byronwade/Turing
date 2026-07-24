@@ -22,8 +22,16 @@ function text(value, max = MAX_TEXT) {
   return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+// JSON.parse materializes "__proto__" as a real own property, so a stored
+// snapshot can carry one. Assigning it back onto a plain object walks the
+// Object.prototype setter instead of creating a key: the entry then answers
+// lookups (a site permission would resolve to "allow") while Object.keys and
+// JSON.stringify show nothing, so the UI cannot display or revoke it.
+const UNSAFE_MAP_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function objectEntries(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  return Object.entries(value).filter(([key]) => !UNSAFE_MAP_KEYS.has(key));
 }
 
 function safeUrl(value) {

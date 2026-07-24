@@ -1389,7 +1389,42 @@ fn append_query_param(url: &mut String, key: &str, value: &str) {
     url.push_str(&percent_encode_query(value));
 }
 
-fn bind_engine_http_listener() -> Result<(TcpListener, String), String> {
+/// Path the bridge answers on. Anything else is refused, so a request that
+/// merely guessed the port still has to name the endpoint.
+const ENGINE_BRIDGE_PATH: &str = "/engine-command";
+const ENGINE_BRIDGE_TOKEN_HEADER: &str = "x-turing-engine-token";
+const ENGINE_BRIDGE_TOKEN_PARAM: &str = "token";
+
+/// Per-launch secret for the bridge. The entropy comes from `RandomState`,
+/// whose keys the standard library seeds from the operating system, so this
+/// needs no external crate and keeps the host's `forbid(unsafe_code)` posture.
+fn engine_bridge_token() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+
+    let mut token = String::with_capacity(32);
+    for round in 0..2_u64 {
+        let mut hasher = RandomState::new().build_hasher();
+        hasher.write_u64(round);
+        token.push_str(&format!("{:016x}", hasher.finish()));
+    }
+    token
+}
+
+/// Compare without an early return, so a caller cannot time-slice the token.
+fn secret_eq(left: &str, right: &str) -> bool {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for index in 0..left.len() {
+        diff |= left[index] ^ right[index];
+    }
+    diff == 0
+}
+
+fn bind_engine_http_listener() -> Result<(TcpListener, String, String), String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|error| format!("cannot bind engine HTTP bridge: {error}"))?;
     listener
@@ -1398,13 +1433,19 @@ fn bind_engine_http_listener() -> Result<(TcpListener, String), String> {
     let address = listener
         .local_addr()
         .map_err(|error| format!("cannot inspect engine HTTP bridge address: {error}"))?;
-    Ok((listener, format!("http://{address}/engine-command")))
+    let token = engine_bridge_token();
+    Ok((
+        listener,
+        format!("http://{address}{ENGINE_BRIDGE_PATH}"),
+        token,
+    ))
 }
 
+/// No `Access-Control-Allow-*`: the shell posts with `mode: "no-cors"` and never
+/// reads the response, while a wildcard would let any web origin both probe for
+/// the port and read back what the bridge said.
 fn http_response(status: &str) -> String {
-    format!(
-        "HTTP/1.1 {status}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: content-type\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    )
+    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 }
 
 fn percent_decode_query(value: &str, max_bytes: usize) -> Option<String> {
@@ -1440,28 +1481,58 @@ fn percent_decode_query(value: &str, max_bytes: usize) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-fn http_bridge_record_from_request(headers: &str, body: &[u8]) -> Option<String> {
-    let request_line = headers.lines().next()?.trim();
-    if let Some(target) = request_line
-        .strip_prefix("GET ")
-        .and_then(|rest| rest.split_once(' ').map(|(target, _)| target))
-    {
-        let query = target.split_once('?')?.1;
-        for pair in query.split('&') {
-            let (name, value) = pair.split_once('=')?;
-            if name == "record" {
-                return percent_decode_query(value, MAX_ENGINE_RECORD_BYTES);
-            }
+fn header_value<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+    headers.lines().skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        if key.trim().eq_ignore_ascii_case(name) {
+            Some(value.trim())
+        } else {
+            None
         }
-        return None;
-    }
-    if request_line.starts_with("POST ") {
-        return String::from_utf8(body.to_vec()).ok();
-    }
-    None
+    })
 }
 
-fn read_http_bridge_record(stream: &mut TcpStream) -> Option<String> {
+fn query_param(query: &str, name: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        if key == name {
+            percent_decode_query(value, MAX_ENGINE_RECORD_BYTES)
+        } else {
+            None
+        }
+    })
+}
+
+/// Accept a record only from a request that names the bridge path AND carries
+/// the per-launch token. The token may travel in a header (used by fetch) or as
+/// a query parameter, because the boot beacon is an `Image` load and cannot set
+/// headers. Without this, any web page that guessed the ephemeral port could
+/// drive the host — the bridge spawns processes and reparents windows.
+fn http_bridge_record_from_request(headers: &str, body: &[u8], token: &str) -> Option<String> {
+    let request_line = headers.lines().next()?.trim();
+    let (method, rest) = request_line.split_once(' ')?;
+    let target = rest.split_once(' ').map(|(target, _)| target)?;
+    let (path, query) = match target.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (target, None),
+    };
+    if path != ENGINE_BRIDGE_PATH {
+        return None;
+    }
+    let presented = header_value(headers, ENGINE_BRIDGE_TOKEN_HEADER)
+        .map(str::to_owned)
+        .or_else(|| query.and_then(|query| query_param(query, ENGINE_BRIDGE_TOKEN_PARAM)))?;
+    if !secret_eq(&presented, token) {
+        return None;
+    }
+    match method {
+        "GET" => query.and_then(|query| query_param(query, "record")),
+        "POST" => String::from_utf8(body.to_vec()).ok(),
+        _ => None,
+    }
+}
+
+fn read_http_bridge_record(stream: &mut TcpStream, token: &str) -> Option<String> {
     let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
     let mut bytes = Vec::new();
     let mut buffer = [0_u8; 4096];
@@ -1494,6 +1565,7 @@ fn read_http_bridge_record(stream: &mut TcpStream) -> Option<String> {
                         return http_bridge_record_from_request(
                             &headers,
                             &bytes[header_end + 4..total],
+                            token,
                         );
                     }
                 }
@@ -1512,8 +1584,8 @@ fn read_http_bridge_record(stream: &mut TcpStream) -> Option<String> {
     None
 }
 
-fn handle_http_bridge_stream(mut stream: TcpStream) -> Option<String> {
-    let record = read_http_bridge_record(&mut stream);
+fn handle_http_bridge_stream(mut stream: TcpStream, token: &str) -> Option<String> {
+    let record = read_http_bridge_record(&mut stream, token);
     let response = http_response(if record.is_some() {
         "204 No Content"
     } else {
@@ -1535,6 +1607,7 @@ fn start_engine_http_bridge(
     root: PathBuf,
     servo: PathBuf,
     surface_processes: Arc<Mutex<BrowserSurfaceProcesses>>,
+    token: String,
 ) -> EngineHttpBridge {
     let running = Arc::new(AtomicBool::new(true));
     let thread_running = Arc::clone(&running);
@@ -1542,7 +1615,7 @@ fn start_engine_http_bridge(
         while thread_running.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(body) = handle_http_bridge_stream(stream) {
+                    if let Some(body) = handle_http_bridge_stream(stream, &token) {
                         handle_host_record_line(
                             body.trim(),
                             &state,
@@ -1719,8 +1792,9 @@ fn launch_servo(
     mut url: String,
     webdriver_port: Option<u16>,
 ) -> Result<std::process::ExitStatus, String> {
-    let (http_listener, http_endpoint) = bind_engine_http_listener()?;
+    let (http_listener, http_endpoint, http_token) = bind_engine_http_listener()?;
     append_query_param(&mut url, "turing_engine_http", &http_endpoint);
+    append_query_param(&mut url, "turing_engine_token", &http_token);
     let mut command = Command::new(servo);
     command.args(["--no-native-titlebar", "--window-size", "1440x900"]);
     let webdriver_port_string = webdriver_port.map(|port| port.to_string());
@@ -1749,6 +1823,7 @@ fn launch_servo(
         repository_root(),
         servo.to_path_buf(),
         Arc::clone(&surface_processes),
+        http_token,
     );
     let observer = observe_engine_output(
         output,
@@ -2190,12 +2265,35 @@ mod tests {
     #[test]
     fn http_bridge_accepts_post_bodies_and_get_beacons() {
         let record = "TURING_ENGINE_COMMAND\t1\tbrowser.surface.attach\t{\"id\":2,\"href\":\"https://linear.app/nova/team\",\"actual_network\":true}";
+        let token = "0123456789abcdef0123456789abcdef";
         let post = super::http_bridge_record_from_request(
+            "POST /engine-command HTTP/1.1\r\nContent-Length: 120\r\nX-Turing-Engine-Token: 0123456789abcdef0123456789abcdef\r\n\r\n",
+            record.as_bytes(),
+            token,
+        )
+        .expect("POST body with the launch token is accepted");
+        assert_eq!(post, record);
+
+        // A request that only guessed the port must be refused: the bridge
+        // spawns processes and reparents windows.
+        assert!(super::http_bridge_record_from_request(
             "POST /engine-command HTTP/1.1\r\nContent-Length: 120\r\n\r\n",
             record.as_bytes(),
+            token,
         )
-        .expect("POST body is accepted");
-        assert_eq!(post, record);
+        .is_none());
+        assert!(super::http_bridge_record_from_request(
+            "POST /engine-command HTTP/1.1\r\nContent-Length: 120\r\nX-Turing-Engine-Token: wrong\r\n\r\n",
+            record.as_bytes(),
+            token,
+        )
+        .is_none());
+        assert!(super::http_bridge_record_from_request(
+            "POST /anything HTTP/1.1\r\nContent-Length: 120\r\nX-Turing-Engine-Token: 0123456789abcdef0123456789abcdef\r\n\r\n",
+            record.as_bytes(),
+            token,
+        )
+        .is_none());
 
         let encoded = record
             .replace('%', "%25")
@@ -2205,10 +2303,16 @@ mod tests {
             .replace('"', "%22")
             .replace(':', "%3A")
             .replace('/', "%2F");
-        let headers = format!("GET /engine-command?record={encoded}&t=abc HTTP/1.1\r\n\r\n");
-        let get = super::http_bridge_record_from_request(&headers, b"")
-            .expect("GET image beacon record is accepted");
+        // The boot beacon is an Image load and cannot set headers, so on that
+        // path the token is accepted from the query string.
+        let headers =
+            format!("GET /engine-command?token={token}&record={encoded}&t=abc HTTP/1.1\r\n\r\n");
+        let get = super::http_bridge_record_from_request(&headers, b"", token)
+            .expect("GET image beacon record with the launch token is accepted");
         assert_eq!(get, record);
+
+        let untokened = format!("GET /engine-command?record={encoded} HTTP/1.1\r\n\r\n");
+        assert!(super::http_bridge_record_from_request(&untokened, b"", token).is_none());
     }
 
     #[test]

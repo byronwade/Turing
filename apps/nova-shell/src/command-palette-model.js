@@ -557,7 +557,9 @@ export function buildCommandPaletteList({
 } = {}) {
   const trimmed = query.trim();
   const ql = trimmed.toLowerCase();
-  const others = tabs.filter((tab) => tab.id !== activeId);
+  // Private tabs stay out of the palette: their URLs would otherwise be
+  // browsable from the switcher and, once closed, from "Recently closed".
+  const others = tabs.filter((tab) => tab.id !== activeId && !tab.private && !tab.incognito);
 
   const tabItems = others
     .filter((tab) => !ql || (tab.label || tab.title).toLowerCase().includes(ql) || tab.url.toLowerCase().includes(ql))

@@ -322,7 +322,9 @@ export function buildWorkspaceExport({
   const doc = { format: "turing/1.0", exported, space: spaceId };
   if (include.tabs) {
     doc.tabs = tabs
-      .filter((tab) => tab.url !== "nova://newtab")
+      // Private tabs are excluded from the persisted session for the same
+      // reason they must not be written into an exported, shareable file.
+      .filter((tab) => tab.url !== "nova://newtab" && !tab.private && !tab.incognito)
       .map((tab) => ({ url: tab.url, title: tab.label || tab.title, group: tab.group || null }));
   }
   if (include.spaces) doc.spaces = spaces.map((space) => ({ id: space.id, name: space.name }));

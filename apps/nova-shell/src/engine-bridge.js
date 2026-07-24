@@ -100,16 +100,40 @@ function isBridgeEnabled() {
   }
 }
 
-function engineHttpEndpoint() {
+// A prefix test is not a host check: "http://127.0.0.1:9999@evil.example/"
+// starts with the expected text but resolves to evil.example, which would send
+// the whole command stream off-machine. Parse and check the parts.
+export function loopbackEngineEndpoint(value) {
   try {
-    const endpoint = new URL(window.location.href).searchParams.get("turing_engine_http");
-    return endpoint && endpoint.startsWith("http://127.0.0.1:") ? endpoint : null;
+    const url = new URL(String(value || ""));
+    if (url.protocol !== "http:") return null;
+    if (url.hostname !== "127.0.0.1") return null;
+    if (url.username || url.password) return null;
+    if (!url.port) return null;
+    if (url.pathname !== "/engine-command") return null;
+    return `${url.origin}${url.pathname}`;
   } catch {
     return null;
   }
 }
 
-function sendHostRecord(endpoint, record) {
+function engineHttpEndpoint() {
+  try {
+    return loopbackEngineEndpoint(new URL(window.location.href).searchParams.get("turing_engine_http"));
+  } catch {
+    return null;
+  }
+}
+
+function engineHttpToken() {
+  try {
+    return new URL(window.location.href).searchParams.get("turing_engine_token") || "";
+  } catch {
+    return "";
+  }
+}
+
+function sendHostRecord(endpoint, record, token) {
   if (!endpoint) return;
   try {
     if (typeof fetch === "function") {
@@ -117,6 +141,7 @@ function sendHostRecord(endpoint, record) {
         method: "POST",
         mode: "no-cors",
         keepalive: true,
+        headers: token ? { "x-turing-engine-token": token } : undefined,
         body: record,
       }).catch(() => {});
     }
@@ -137,7 +162,10 @@ function sendHostRecord(endpoint, record) {
     image.onerror = dispose;
     image.referrerPolicy = "no-referrer";
     beacons.push(image);
-    image.src = `${endpoint}?record=${encoded}&t=${Date.now().toString(36)}${beacons.length.toString(36)}`;
+    // An Image load cannot set headers, so this path carries the token in the
+    // query string instead.
+    const auth = token ? `token=${encodeURIComponent(token)}&` : "";
+    image.src = `${endpoint}?${auth}record=${encoded}&t=${Date.now().toString(36)}${beacons.length.toString(36)}`;
   } catch {
     // Console logging remains as a diagnostic fallback.
   }
@@ -152,6 +180,7 @@ export function installEngineBridge() {
   };
   const bridgeEnabled = isBridgeEnabled();
   const hostHttpEndpoint = engineHttpEndpoint();
+  const hostHttpToken = engineHttpToken();
 
   // This is the browser-facing adapter boundary. The prototype keeps the
   // engine side in-process, but all source interactions cross this typed object
@@ -183,10 +212,12 @@ export function installEngineBridge() {
       document.documentElement.dataset.turingLastCommand = command.type;
       window.__TURING_OBSERVABILITY__?.recordCommand?.(command, { payloadBytes });
       const hostRecord = [ENGINE_CONSOLE_PREFIX, command.version, command.type, serializedPayload].join("\t");
-      sendHostRecord(hostHttpEndpoint, hostRecord);
+      // NOTE: the record carries the serialized payload, because the host needs
+      // it (a surface attach is only actionable with its href and rect). That
+      // is exactly why payloads must not contain typed text — see the keyboard
+      // listener below and describeControl in the design source.
+      sendHostRecord(hostHttpEndpoint, hostRecord, hostHttpToken);
       if (bridgeEnabled && typeof console !== "undefined" && typeof console.log === "function") {
-        // The native host observes the type and payload size only. Raw payloads
-        // stay inside the page adapter so typed input is not written to stdout.
         console.log(hostRecord);
       }
       return true;
@@ -195,17 +226,34 @@ export function installEngineBridge() {
       return {
         ...engineState,
         supportedTypes: [...SUPPORTED_ENGINE_COMMANDS],
-        commands: commandHistory.slice(),
+        // Project away payloads: any script in the document can read this, and
+        // the raw history would hand it the recent command stream verbatim.
+        commands: commandHistory.map((entry) => ({
+          type: entry.type,
+          version: entry.version,
+          atMs: entry.atMs,
+        })),
       };
     },
   };
 
   window.addEventListener("keydown", (event) => {
+    // Never report the typed character. This listener sees every keystroke in
+    // the shell — including the address bar, the command palette and the
+    // credential fields — and the record it produces is written to stdout and
+    // sent to the host endpoint, so reporting `key` made the shell a keylogger.
+    // `code` is the physical key position, which is what shortcut observability
+    // actually needs; named keys (Enter, Escape, ArrowDown) stay readable
+    // because they carry no content.
+    const target = event.target;
+    const editable = Boolean(target)
+      && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(target.tagName || ""));
+    const printable = typeof event.key === "string" && [...event.key].length === 1;
     window.__TURING_ENGINE__.dispatch({
       version: 1,
       type: "ui.keyboard",
       payload: {
-        key: event.key,
+        key: editable || printable ? null : event.key,
         code: event.code,
         ctrl: event.ctrlKey,
         meta: event.metaKey,

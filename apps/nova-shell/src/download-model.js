@@ -21,18 +21,35 @@ const MAX_PATH = 260;
 const MAX_URL = 2048;
 const DANGEROUS_EXTENSIONS = new Set([
   "app",
+  "appx",
   "bat",
+  "chm",
   "cmd",
   "com",
+  "cpl",
   "dll",
   "dmg",
   "exe",
+  "hta",
+  "jar",
   "js",
+  "jse",
+  // .lnk and .url execute on double-click with no prompt on Windows, which is
+  // the primary target here — they belong in this list more than most.
+  "lnk",
+  "msc",
   "msi",
+  "msix",
+  "pif",
   "ps1",
+  "reg",
+  "scf",
   "scr",
   "sh",
+  "url",
+  "vbe",
   "vbs",
+  "wsf",
 ]);
 
 function text(value, max = MAX_NAME) {
@@ -55,11 +72,21 @@ function extensionForName(name = "") {
   return clean.slice(dot + 1).toLowerCase();
 }
 
+// Reduce any suggested name to a bare filename. A server controls the URL, and
+// percent-encoding survives decodeURIComponent: ".../..%2f..%2fStartup%2fx.exe"
+// decodes to "../../Startup/x.exe". The name is handed to the host, so it must
+// never carry a path.
+function safeBasename(value) {
+  const name = String(value || "").split(/[\\/]/).pop() || "";
+  const cleaned = name.replace(/^\.+/, "").trim();
+  return cleaned;
+}
+
 function filenameFromUrl(url) {
   try {
     const parsed = new URL(url);
     const last = parsed.pathname.split("/").filter(Boolean).pop();
-    return decodeURIComponent(last || "");
+    return safeBasename(decodeURIComponent(last || ""));
   } catch {
     return "";
   }
@@ -86,7 +113,9 @@ export function normalizeDownloadRequest(input = {}, now = Date.now()) {
   const normalized = normalizeBrowserAddress(input.url || input.href || "");
   const href = normalized.href && normalized.href.length <= MAX_URL ? normalized.href : null;
   const fallbackName = href ? filenameFromUrl(href) : "";
-  const suggestedName = text(input.suggestedName || input.filename || fallbackName || "download");
+  // A caller-supplied name gets the same basename treatment as one derived from
+  // the URL, so neither can carry a directory component to the host.
+  const suggestedName = text(safeBasename(input.suggestedName || input.filename || fallbackName) || "download");
   const origin = text(input.origin || normalized.origin || "", MAX_ORIGIN);
   const totalBytes = bytes(input.totalBytes || input.sizeBytes);
   const receivedBytes = Math.min(bytes(input.receivedBytes), totalBytes || Number.MAX_SAFE_INTEGER);

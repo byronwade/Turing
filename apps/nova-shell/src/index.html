@@ -3,6 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--
+      Defence in depth for the browser chrome. The shell is a local bundle, so
+      it needs no remote script; object-src 'none' removes the plugin surface
+      and frame-src bounds what the page surface can embed even if the host
+      allowlist is bypassed. `file:` is listed because the packaged shell is
+      loaded from a file:// URL, where 'self' does not match. 'unsafe-inline'
+      is required by the boot theme script/styles and the shell's inline styling.
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' 'unsafe-inline' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob: http://127.0.0.1:* https:; font-src 'self' file: data:; connect-src 'self' file: http://127.0.0.1:*; frame-src https:; object-src 'none'" />
+
     <title>Nova Browser</title>
     <link rel="icon" href="./brand/nova-logo.svg" type="image/svg+xml" />
     <script>
@@ -319,11 +329,23 @@
         document.documentElement.dataset.turingBootSurfaceAttachMs = String(Number((nowMs - window.__TURING_BOOT_T0__).toFixed(2)));
         window.__TURING_BOOT_SURFACE_RECORD__ = record;
         try {
-          const endpoint = new URL(window.location.href).searchParams.get("turing_engine_http");
-          if (endpoint && endpoint.startsWith("http://127.0.0.1:")) {
+          const params = new URL(window.location.href).searchParams;
+          // A startsWith test is not a host check — "http://127.0.0.1:1@evil.example/"
+          // passes it and resolves to evil.example. Parse the URL instead.
+          const raw = params.get("turing_engine_http");
+          const parsed = raw ? new URL(raw) : null;
+          const loopback = parsed
+            && parsed.protocol === "http:"
+            && parsed.hostname === "127.0.0.1"
+            && !parsed.username
+            && !parsed.password
+            && parsed.port
+            && parsed.pathname === "/engine-command";
+          const token = params.get("turing_engine_token") || "";
+          if (loopback && token) {
             const image = new Image();
             window.__TURING_BOOT_SURFACE_BEACON__ = image;
-            image.src = `${endpoint}?record=${encodeURIComponent(record)}&t=boot`;
+            image.src = `${parsed.origin}${parsed.pathname}?token=${encodeURIComponent(token)}&record=${encodeURIComponent(record)}&t=boot`;
           }
         } catch {
           // The entry bridge will retry when the native endpoint is unavailable here.

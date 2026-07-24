@@ -114,6 +114,7 @@ import {
 } from "../../../apps/nova-shell/src/link-hints-model.js";
 import {
   buildSiteControlsView,
+  normalizeSiteDomain,
   setSitePermissionState,
   setSiteShieldState,
   setSiteZoomState,
@@ -279,7 +280,12 @@ function describeControl(event) {
     className: typeof target.className === "string" ? target.className : "",
     label: target.getAttribute("aria-label") || target.getAttribute("title") || "",
     name: target.getAttribute("name") || "",
-    value: "value" in target ? String(target.value || "").slice(0, 512) : "",
+    // Never the value itself. This runs from capture-phase handlers on the
+    // shell root, so it sees every field in the browser — the address bar, the
+    // find bar, the credential rows — and the description is serialized into an
+    // engine record that is written to stdout and posted to the host endpoint.
+    // The length is enough to tell "typed something" from "cleared it".
+    valueLength: "value" in target ? String(target.value || "").length : 0,
   };
 }
 
@@ -4021,7 +4027,11 @@ export default function Nova() {
             onFill={(e) => { setPop(null); note("Filled " + e.user + " on " + dm, [{ label: "Undo", fn: () => note("Cleared") }]); }} />;
         })()}
         {pop === "shield" && (() => {
-          const dm = tab.url.split("/")[0];
+          // Read with the SAME normalizer the write path uses. Keying the read
+          // on the raw host meant "GitHub.com" or a host:port read back nothing
+          // and the popup reported "Standard" while the stored level was off —
+          // a protection indicator showing the opposite of what is enforced.
+          const dm = normalizeSiteDomain(tab.url) || tab.url.split("/")[0];
           return <ShieldPop flags={flags} toggle={toggle} go={go} dom={dm}
             level={shieldSites[dm] || "standard"}
             setLevel={(v) => { setShieldSites((m) => setSiteShieldState(m, dm, v)); note("Shield · " + v + " on " + dm); }}
@@ -4272,7 +4282,10 @@ const LIVE_HOSTS = {
   "wikipedia.org": 1, "en.wikipedia.org": 1, "www.wikipedia.org": 1,
   "wikimedia.org": 1, "commons.wikimedia.org": 1,
   "example.com": 1, "example.org": 1,
-  "web.archive.org": 1,
+  // web.archive.org is deliberately NOT here: anyone can submit a page to it,
+  // so it serves attacker-authored HTML and JS from its own origin. An
+  // allowlist for framing has to mean "this host's content is trustworthy",
+  // not merely "this host permits framing".
   "rust-lang.org": 1, "www.rust-lang.org": 1,
   "www.gutenberg.org": 1, "gutenberg.org": 1,
   "info.cern.ch": 1,
@@ -4448,7 +4461,12 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
           {!lo && !frameErr && <div className="live-load"><i className="tspin" /> Loading live page — {d}</div>}
           <iframe className="live-fr" key={live + "#" + frameRetry} src={live} title={d} onLoad={() => { setLo(true); setFrameErr(null); reportLoad("finish", { status: "complete", lifecycle: "attached" }); }}
             onError={() => { setFrameErr({ code: "frame-error", message: "The embedded browser surface reported a load error." }); reportLoad("fail", { status: "error", lifecycle: "attached", errorCode: "frame-error" }); }}
-            sandbox="allow-scripts allow-same-origin allow-popups allow-forms" referrerPolicy="no-referrer"
+            // No allow-same-origin: combined with allow-scripts it hands the
+            // framed page its own origin's authority back, which matters for any
+            // host that serves user-authored content. Nothing in the shell reads
+            // into the frame, so it costs us nothing. allow-top-navigation stays
+            // off so a page cannot navigate the chrome away.
+            sandbox="allow-scripts allow-popups allow-forms" referrerPolicy="no-referrer"
             style={zoom && zoom !== 1 ? { zoom, width: `${100 / zoom}%`, height: `${100 / zoom}%` } : undefined} />
           {frameErr && (
             <div className="live-error">
@@ -5848,7 +5866,12 @@ function VaultRow({ e, open, onOpen, onCopy, onDelete, onUpdate }) {
           <label className="vf"><span>Password</span>
             <input type={show ? "text" : "password"} value={e.pw} onChange={(ev) => onUpdate({ pw: ev.target.value })} className="mono" />
             <button title={show ? "Hide" : "Reveal"} onClick={() => setShow((v) => !v)}>{show ? <EyeOff size={12} /> : <Eye size={12} />}</button>
-            <button title="Copy password" onClick={() => onCopy(e.pw, "Password copied · clears in 30s")}><Copy size={12} /></button>
+            {/* Says only what happens. There is no clipboard auto-clear: doing
+                it safely needs clipboard-read permission to confirm we are
+                clearing our own value rather than clobbering whatever the user
+                copied since, and that is not wired. Do not re-add the "clears
+                in 30s" claim without the timer behind it. */}
+            <button title="Copy password" onClick={() => onCopy(e.pw, "Password copied")}><Copy size={12} /></button>
             <button title="Generate a new one" onClick={() => onUpdate({ pw: genPw(18, true, true, true) })}><Dices size={12} /></button>
           </label>
           <PwMeter pw={e.pw} />

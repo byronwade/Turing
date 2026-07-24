@@ -79,7 +79,12 @@ function hasLiveFrameHost(hosts, origin) {
   if (!hosts) return false;
   if (typeof hosts.has === "function") return hosts.has(origin);
   if (Array.isArray(hosts)) return hosts.includes(origin);
-  if (typeof hosts === "object") return Boolean(hosts[origin]);
+  // hasOwnProperty, not a bare lookup: a plain object answers truthy for
+  // inherited keys, so "https://constructor" would clear this allowlist and get
+  // framed with scripts enabled.
+  if (typeof hosts === "object") {
+    return Object.prototype.hasOwnProperty.call(hosts, origin) && Boolean(hosts[origin]);
+  }
   return false;
 }
 

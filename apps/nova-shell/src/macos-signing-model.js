@@ -87,11 +87,15 @@ export function buildMacosNotarySubmitArgs(options = {}) {
   if (normalized.notaryKeychainProfile) {
     args.push("--keychain-profile", normalized.notaryKeychainProfile);
   } else {
+    // "@env:NAME" makes notarytool read the secret itself. Passing the value
+    // put the notary password in the process command line, where any other
+    // process on the machine (and process-creation telemetry) can read it —
+    // which defeats the check above that rejects it as a CLI argument.
     args.push(
       "--apple-id",
       normalized.appleId,
       "--password",
-      text((options.env || {})[normalized.passwordEnv]),
+      `@env:${normalized.passwordEnv}`,
       "--team-id",
       normalized.teamId,
     );

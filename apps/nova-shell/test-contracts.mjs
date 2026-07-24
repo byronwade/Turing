@@ -197,8 +197,12 @@ test("engine bridge caps command history and captures keyboard commands", () => 
     const snapshot = window.__TURING_ENGINE__.snapshot();
     assert.equal(snapshot.commands.length, 128);
     assert.equal(snapshot.lastCommand.type, "ui.keyboard");
+    // The typed character must never appear in an engine record: these records
+    // are written to stdout and sent to the host endpoint, so reporting `key`
+    // turned the shell into a keylogger. `code` (physical key) is what shortcut
+    // observability needs and is retained.
     assert.deepEqual(snapshot.lastCommand.payload, {
-      key: "r",
+      key: null,
       code: "KeyR",
       ctrl: true,
       meta: false,
