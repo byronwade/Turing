@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "generated_by": "apps/nova-shell/generate-brand-assets.mjs",
+  "source": "apps/nova-shell/src/brand/nova-brand.json",
+  "source_sha256": "E116BFA333D1350805933BCB011420540028FAE87E0CDD7BE064733D2CE69568",
+  "product_name": "Nova Browser",
+  "short_name": "Nova",
+  "description": "Nova Browser",
+  "app_id": "nova-browser",
+  "executable_name": "nova-browser",
+  "windows_identity": "Nova.Browser",
+  "publisher_display_name": "Nova",
+  "publisher_subject": "CN=Nova Browser",
+  "bundle_identifier": "com.nova.browser",
+  "concept_source": {
+    "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\nova-logo-concept.png",
+    "size": 1240322,
+    "sha256": "6A0BFA804CDF8EB7C5FFAB57205B855BC4CEA0573F2AF300AC305372E4E6A827"
+  },
+  "assets": {
+    "svg": {
+      "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo.svg",
+      "size": 1701,
+      "sha256": "D92B48806ECD87EDF723D582AC485D33B589C13D71B257DC7625E28A905502E2"
+    },
+    "ico": {
+      "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo.ico",
+      "size": 67343,
+      "sha256": "AFF64DE7792C4193792B090D96375D470C0C0555535D9D2254E74CC311DA263E"
+    },
+    "icns": {
+      "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\NovaBrowser.icns",
+      "size": 485805,
+      "sha256": "FCFB0DE5353BA41728654CD2969EC0B547560D06883703545B2EBD49E7501FE4"
+    },
+    "png": [
+      {
+        "size": 16,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-16.png",
+        "bytes": 720,
+        "sha256": "D51703E20F52C9BBD3C50F8FB4288E0A4C41C9ED2AC8B0B3025C27369E776BB8"
+      },
+      {
+        "size": 24,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-24.png",
+        "bytes": 1287,
+        "sha256": "9B85107B52AB6CAEC623C53FD69A3D8291FBDBEF6C31EEA9DE2AB06082FE9C4B"
+      },
+      {
+        "size": 32,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-32.png",
+        "bytes": 1965,
+        "sha256": "3B0FC53ECA1298EB73468F32F68D1FF83C091B82BC1042C820F3206939C7B11B"
+      },
+      {
+        "size": 44,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-44.png",
+        "bytes": 3169,
+        "sha256": "BED1D9AD8BC39C875DC682EF83E88B436143803483C18F82FF3DE91870AD158C"
+      },
+      {
+        "size": 50,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-50.png",
+        "bytes": 3879,
+        "sha256": "54A87B7D1361BCE5584F548003AF59B7A17B16F9CD39A4CBD2B613B9BAE085A9"
+      },
+      {
+        "size": 64,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-64.png",
+        "bytes": 5525,
+        "sha256": "43A46391AD5F616860963FA032DFB7525298D172F40C37774DD758495C791512"
+      },
+      {
+        "size": 128,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-128.png",
+        "bytes": 15257,
+        "sha256": "BE409B3F11CFF6230C5E040AF104BCAE58FDF9859300B45B7158BA72AF287AB5"
+      },
+      {
+        "size": 150,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-150.png",
+        "bytes": 19214,
+        "sha256": "942A41ACAE7211178B2FFDDEF77A0E319EFB736C0FB1FDAFBD1513E705A4D31E"
+      },
+      {
+        "size": 256,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-256.png",
+        "bytes": 42487,
+        "sha256": "7C854095FD6538D0B2752D41A683380653A8DB5AFB921EA34E6D2505E2D07602"
+      },
+      {
+        "size": 512,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-512.png",
+        "bytes": 114081,
+        "sha256": "43D6BA19AA8B7C5B477A39173A49F22D91AB6766476416CDC400355143BD9CCE"
+      },
+      {
+        "size": 1024,
+        "path": "C:\\Users\\bcw19\\Documents\\Codex\\2026-07-17\\github-plugin-github-openai-curated-remote\\apps\\nova-shell\\src\\brand\\generated\\nova-logo-1024.png",
+        "bytes": 313940,
+        "sha256": "155324C31B49F4DA18ABB35CB85787CAAE49785D764C588EF899A545A3BDE767"
+      }
+    ]
+  }
+}

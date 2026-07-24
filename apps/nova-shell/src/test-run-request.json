@@ -1,0 +1,6 @@
+{
+  "type": "tests.run",
+  "payload": {
+    "id": "developer-panel"
+  }
+}

@@ -1,0 +1,241 @@
+import { normalizeBrowserAddress } from "./browser-session-model.js";
+
+export const DOWNLOAD_COMMAND_TYPES = Object.freeze({
+  start: "library.download.start",
+  pause: "library.download.pause",
+  resume: "library.download.resume",
+  cancel: "library.download.cancel",
+  retry: "library.download.retry",
+  remove: "library.download.remove",
+  clear: "library.download.clear",
+  show: "library.download.show",
+});
+
+const MAX_DOWNLOADS = 5000;
+const MAX_NAME = 180;
+const MAX_ORIGIN = 255;
+const MAX_PATH = 260;
+const MAX_URL = 2048;
+const DANGEROUS_EXTENSIONS = new Set([
+  "app",
+  "bat",
+  "cmd",
+  "com",
+  "dll",
+  "dmg",
+  "exe",
+  "js",
+  "msi",
+  "ps1",
+  "scr",
+  "sh",
+  "vbs",
+]);
+const downloadLookup = new WeakMap();
+
+function text(value, max = MAX_NAME) {
+  return String(value || "").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+function bytes(value) {
+  const number = Math.floor(Number(value || 0));
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+function extensionForName(name = "") {
+  const clean = String(name || "").split(/[?#]/)[0];
+  const dot = clean.lastIndexOf(".");
+  if (dot < 0 || dot === clean.length - 1) return "";
+  return clean.slice(dot + 1).toLowerCase();
+}
+
+function filenameFromUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const last = parsed.pathname.split("/").filter(Boolean).pop();
+    return decodeURIComponent(last || "");
+  } catch {
+    return "";
+  }
+}
+
+export function formatDownloadBytes(receivedBytes = 0, totalBytes = 0) {
+  const received = bytes(receivedBytes);
+  const total = bytes(totalBytes);
+  const mb = (value) => `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  if (total > 0 && received > 0 && received < total) return `${mb(received)} of ${mb(total)}`;
+  if (total > 0) return mb(total);
+  if (received > 0) return mb(received);
+  return "-";
+}
+
+export function downloadPercent(receivedBytes = 0, totalBytes = 0) {
+  const received = bytes(receivedBytes);
+  const total = bytes(totalBytes);
+  if (!total) return 0;
+  return Math.max(0, Math.min(100, Math.floor((received / total) * 100)));
+}
+
+export function normalizeDownloadRequest(input = {}, now = Date.now()) {
+  const normalized = normalizeBrowserAddress(input.url || input.href || "");
+  const href = normalized.href && normalized.href.length <= MAX_URL ? normalized.href : null;
+  const fallbackName = href ? filenameFromUrl(href) : "";
+  const suggestedName = text(input.suggestedName || input.filename || fallbackName || "download");
+  const origin = text(input.origin || normalized.origin || "", MAX_ORIGIN);
+  const totalBytes = bytes(input.totalBytes || input.sizeBytes);
+  const receivedBytes = Math.min(bytes(input.receivedBytes), totalBytes || Number.MAX_SAFE_INTEGER);
+  const extension = extensionForName(suggestedName);
+  const dangerous = DANGEROUS_EXTENSIONS.has(extension);
+  const allowDangerous = input.allowDangerous === true;
+  const blocked = dangerous && !allowDangerous;
+  return {
+    ok: Boolean(href && origin && suggestedName),
+    id: text(input.id || `dl-${now}`, 80),
+    url: href,
+    name: suggestedName,
+    origin,
+    extension,
+    mime: text(input.mime || input.contentType || "application/octet-stream", 120),
+    totalBytes,
+    receivedBytes,
+    status: blocked ? "blocked" : text(input.status || "active", 24),
+    blocked,
+    blockedReason: blocked ? "dangerous-file-type" : "",
+    sourceTabId: Number.isFinite(Number(input.sourceTabId)) ? Math.floor(Number(input.sourceTabId)) : undefined,
+    startedAt: new Date(now).toISOString(),
+    targetPath: text(input.targetPath || "", MAX_PATH),
+  };
+}
+
+export function createDownloadItem(input = {}, id = input.id, now = Date.now()) {
+  const request = normalizeDownloadRequest({ ...input, id: id || input.id }, now);
+  if (!request.ok) {
+    return { ok: false, reason: "invalid-download-request", item: null };
+  }
+  const pct = downloadPercent(request.receivedBytes, request.totalBytes);
+  const done = request.totalBytes > 0 && request.receivedBytes >= request.totalBytes && !request.blocked;
+  const status = done ? "done" : request.status;
+  return {
+    ok: true,
+    reason: request.blocked ? "blocked" : "created",
+    item: {
+      id: request.id,
+      n: request.name,
+      z: formatDownloadBytes(request.receivedBytes, request.totalBytes),
+      d: request.origin,
+      t: status === "active" ? "now" : request.startedAt,
+      st: status,
+      pct,
+      url: request.url,
+      mime: request.mime,
+      receivedBytes: request.receivedBytes,
+      totalBytes: request.totalBytes,
+      blockedReason: request.blockedReason || undefined,
+      sourceTabId: request.sourceTabId,
+      targetPath: request.targetPath || undefined,
+    },
+  };
+}
+
+export function downloadHostCommand(action, item = {}, detail = {}) {
+  const commandType = DOWNLOAD_COMMAND_TYPES[action];
+  if (!commandType) return null;
+  const payload = {
+    id: text(detail.id || item.id || item.n, 80),
+    name: text(item.n || detail.name, MAX_NAME),
+    origin: text(item.d || detail.origin, MAX_ORIGIN),
+    status: text(item.st || detail.status, 24),
+    received_bytes: bytes(item.receivedBytes ?? detail.receivedBytes),
+    total_bytes: bytes(item.totalBytes ?? detail.totalBytes),
+    percent: downloadPercent(item.receivedBytes ?? detail.receivedBytes, item.totalBytes ?? detail.totalBytes),
+    dangerous: item.st === "blocked" || detail.dangerous === true || Boolean(item.blockedReason),
+    blocked_reason: text(item.blockedReason || detail.blockedReason, 80) || undefined,
+    source_tab_id: Number.isFinite(Number(item.sourceTabId ?? detail.sourceTabId))
+      ? Math.floor(Number(item.sourceTabId ?? detail.sourceTabId))
+      : undefined,
+  };
+  return { commandType, payload };
+}
+
+function updateItem(item, patch) {
+  const next = Object.assign(item, patch);
+  next.receivedBytes = bytes(next.receivedBytes);
+  next.totalBytes = bytes(next.totalBytes);
+  next.pct = downloadPercent(next.receivedBytes, next.totalBytes);
+  next.z = formatDownloadBytes(next.receivedBytes, next.totalBytes);
+  if (next.totalBytes > 0 && next.receivedBytes >= next.totalBytes && next.st === "active") {
+    next.st = "done";
+    next.pct = 100;
+  }
+  return next;
+}
+
+function lookupForItems(items) {
+  if (!Array.isArray(items)) return new Map();
+  const cached = downloadLookup.get(items);
+  if (cached && cached.length === items.length) return cached.map;
+  const map = new Map();
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (item?.id) map.set(item.id, item);
+    if (item?.n) map.set(item.n, item);
+  }
+  downloadLookup.set(items, { length: items.length, map });
+  return map;
+}
+
+function rememberLookup(items, map) {
+  if (Array.isArray(items)) downloadLookup.set(items, { length: items.length, map });
+}
+
+export function applyDownloadEvent(items = [], event = {}) {
+  const id = text(event.id || event.name, 80);
+  const action = text(event.action || event.type, 32);
+  const lookup = lookupForItems(items);
+  if (action === "start") {
+    const created = createDownloadItem(event, id || undefined, event.now || Date.now());
+    if (!created.ok) return { items, changed: false, reason: created.reason };
+    const duplicate = lookup.get(created.item.id);
+    if (duplicate) {
+      const duplicateIndex = items.indexOf(duplicate);
+      if (duplicateIndex >= 0) items.splice(duplicateIndex, 1);
+      if (duplicate.id) lookup.delete(duplicate.id);
+      if (duplicate.n) lookup.delete(duplicate.n);
+    }
+    items.unshift(created.item);
+    if (created.item.id) lookup.set(created.item.id, created.item);
+    if (created.item.n) lookup.set(created.item.n, created.item);
+    while (items.length > MAX_DOWNLOADS) {
+      const removed = items.pop();
+      if (removed?.id) lookup.delete(removed.id);
+      if (removed?.n) lookup.delete(removed.n);
+    }
+    rememberLookup(items, lookup);
+    return { items, changed: true, item: created.item, reason: created.reason };
+  }
+  const item = lookup.get(id);
+  if (!item) return { items, changed: false, reason: "not-found" };
+  let patch = null;
+  if (action === "progress") patch = { st: "active", receivedBytes: event.receivedBytes, totalBytes: event.totalBytes ?? item.totalBytes };
+  else if (action === "pause") patch = { st: "paused" };
+  else if (action === "resume") patch = { st: "active" };
+  else if (action === "retry") patch = { st: "active", receivedBytes: 0, error: "" };
+  else if (action === "cancel") patch = { st: "canceled" };
+  else if (action === "fail") patch = { st: "failed", error: text(event.error, 120) || "download-failed" };
+  else if (action === "complete") patch = { st: "done", receivedBytes: event.totalBytes ?? item.totalBytes ?? item.receivedBytes, totalBytes: event.totalBytes ?? item.totalBytes };
+  else if (action === "remove") {
+    const index = items.indexOf(item);
+    if (index >= 0) items.splice(index, 1);
+    if (item.id) lookup.delete(item.id);
+    if (item.n) lookup.delete(item.n);
+    rememberLookup(items, lookup);
+    return { items, changed: true, reason: "removed" };
+  }
+  if (!patch) return { items, changed: false, reason: "unknown-action" };
+  const nextItem = updateItem(item, patch);
+  return { items, changed: true, item: nextItem, reason: action };
+}
+
+export function clearInactiveDownloads(items = []) {
+  return items.filter((item) => item.st === "active" || item.st === "paused");
+}
