@@ -4150,7 +4150,19 @@ function siteBrand(d) {
   const raw = d.split(".")[0].replace(/-/g, " ");
   return { n: raw.charAt(0).toUpperCase() + raw.slice(1), c: "hsl(" + h + ",58%,42%)" };
 }
-const LIVE_HOSTS = { "wikipedia.org": 1, "en.wikipedia.org": 1, "www.wikipedia.org": 1, "example.com": 1 };
+// Hosts that permit embedding (no X-Frame-Options / CSP frame-ancestors), so
+// Nova renders their real page in the live surface. Others fall back to the
+// native-required card, and the iframe load-timeout catches any that slip
+// through and refuse framing anyway. Verified frameable via response headers.
+const LIVE_HOSTS = {
+  "wikipedia.org": 1, "en.wikipedia.org": 1, "www.wikipedia.org": 1,
+  "wikimedia.org": 1, "commons.wikimedia.org": 1,
+  "example.com": 1, "example.org": 1,
+  "web.archive.org": 1,
+  "rust-lang.org": 1, "www.rust-lang.org": 1,
+  "www.gutenberg.org": 1, "gutenberg.org": 1,
+  "info.cern.ch": 1,
+};
 function liveSrc(url) {
   const target = resolveBrowserLoadTarget(url, { liveFrameHosts: LIVE_HOSTS });
   return target.mode === "live-frame" || target.mode === "live-embed" ? target.renderHref : null;
