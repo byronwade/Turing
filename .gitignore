@@ -18,3 +18,10 @@ __pycache__/
 /artifacts/
 *.profraw
 *.profdata
+
+# Desktop packaging output (built by tools/build-desktop.ps1)
+/dist-desktop/
+
+# Scratch test-catalog logs and screenshots
+tmp-*.log
+/tmp-screenshots/
