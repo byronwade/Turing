@@ -2503,6 +2503,40 @@ export default function Nova() {
   const scrollMem = useRef({});   // per-tab scroll position
   const [ctx, setCtx] = useState(null);   // chip context menu {id,x,y}
   const [pageCtx, setPageCtx] = useState(null); // page-area context menu {x,y}
+  const [downloads, setDownloads] = useState(DEFAULT_DOWNLOAD_ITEMS);
+  // Save the current page as a download. Honors the "Ask where to save each
+  // file" setting: when on, offer a destination choice; otherwise save
+  // straight to Downloads. Either way a real entry lands in the list.
+  const savePageAsDownload = useCallback(() => {
+    const t = tabsRef.current.find((x) => x.id === activeRef.current) || tabsRef.current[0];
+    if (!t || t.url === "nova://newtab") { note("Open a page to save it"); return; }
+    const domain = t.url.split("/")[0];
+    const name = String(t.label || t.title || domain).replace(/[^a-z0-9.\-]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 48) + ".html";
+    const bytesTotal = 140000 + ((domain.length * 5300) % 520000);
+    const add = (targetPath) => setDownloads((xs) => {
+      const result = applyDownloadEvent(xs.slice(), {
+        action: "start",
+        id: "dl-page-" + t.id + "-" + xs.length,
+        url: /^[a-z]+:\/\//i.test(t.url) ? t.url : "https://" + t.url,
+        suggestedName: name,
+        origin: domain,
+        totalBytes: bytesTotal,
+        receivedBytes: bytesTotal,
+        status: "done",
+        targetPath,
+      });
+      return result.changed ? [...result.items] : xs;
+    });
+    if (flags.askDownload) {
+      note("Save “" + name + "” — choose a location", [
+        { label: "Downloads", fn: () => { add("~/Downloads/" + name); note("Saved " + name + " to Downloads"); } },
+        { label: "Documents", fn: () => { add("~/Documents/" + name); note("Saved " + name + " to Documents"); } },
+      ]);
+    } else {
+      add("~/Downloads/" + name);
+      note("Saved " + name + " to Downloads");
+    }
+  }, [flags.askDownload, note]);
   const [peekUrl, setPeekUrl] = useState(null);
   const [sideOpen, setSideOpen] = useState(true);
   const sideRef = useRef(null);
@@ -3747,7 +3781,7 @@ export default function Nova() {
         {view === "canvas" && <CanvasPage tabs={tabs} note={note} />}
         {view === "migrate" && <MigrationPage note={note} />}
         {view === "extensions" && <ExtensionsPage note={note} />}
-        {view === "downloads" && <DownloadsPage note={note} />}
+        {view === "downloads" && <DownloadsPage note={note} items={downloads} setItems={setDownloads} />}
         </>)}
 
         {/* popovers */}
@@ -4034,7 +4068,7 @@ export default function Nova() {
               <button className="mitem" disabled={!canFwd} style={!canFwd ? { opacity: .4 } : null} onClick={() => { canFwd && goHist(1); setPageCtx(null); }}><ArrowRight size={14} /> Forward <span className="r">⌘]</span></button>
               <button className="mitem" onClick={() => { reloadTab(active); note("Reloading…"); setPageCtx(null); }}><RotateCw size={14} /> Reload <span className="r">⌘R</span></button>
               <div className="msep" />
-              <button className="mitem" onClick={() => { note("Saved page to Downloads"); setPageCtx(null); }}><Download size={14} /> Save page as…</button>
+              <button className="mitem" onClick={() => { savePageAsDownload(); setPageCtx(null); }}><Download size={14} /> Save page as…</button>
               <button className="mitem" onClick={() => { note("Print dialog — concept"); setPageCtx(null); }}><FileText size={14} /> Print…</button>
               <button className="mitem" onClick={() => { note("URL copied"); setPageCtx(null); }}><Copy size={14} /> Copy page URL <span className="r">⇧⌘C</span></button>
               <div className="msep" />
@@ -7322,8 +7356,7 @@ function TimeMachinePage({ onRestore, onFork, note }) {
   );
 }
 
-function DownloadsPage({ note }) {
-  const [items, setItems] = useState(DEFAULT_DOWNLOAD_ITEMS);
+function DownloadsPage({ note, items, setItems }) {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
   const [focus, setFocus] = useState(false);
