@@ -1,3 +1,5 @@
+import { parseNovaUrl } from "./url-model.js";
+
 export const SITE_PERMISSION_VALUES = Object.freeze(["allow", "ask", "block"]);
 
 export const SITE_PERMISSION_DEFS = Object.freeze([
@@ -25,17 +27,13 @@ for (const def of SITE_PERMISSION_DEFS) {
   for (const alias of def.aliases) PERMISSION_BY_ALIAS.set(String(alias).toLowerCase(), def);
 }
 
+// The identity key a site's permissions, shield level and zoom are stored
+// under. Delegates to the one parser so it cannot disagree with the code that
+// reads those values back — the previous fallback returned the raw string for
+// anything unparseable, which bucketed "javascript:alert(1)" and a url-less tab
+// (stringified to "[object object]") as if they were sites.
 export function normalizeSiteDomain(input) {
-  if (!input) return null;
-  const raw = String(input?.url || input).trim();
-  if (!raw || raw.startsWith("nova://")) return null;
-  try {
-    const parsed = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? new URL(raw) : new URL(`https://${raw}`);
-    return parsed.hostname.toLowerCase();
-  } catch {
-    const first = raw.split(/[/?#]/, 1)[0].trim().toLowerCase();
-    return first || null;
-  }
+  return parseNovaUrl(input).host || null;
 }
 
 export function permissionDefFor(key) {

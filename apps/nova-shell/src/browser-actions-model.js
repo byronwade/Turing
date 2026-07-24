@@ -1,10 +1,14 @@
+import { parseNovaUrl } from "./url-model.js";
+
 export const PRIVATE_TAB_URL = "nova://private";
 export const PRIVATE_TAB_TITLE = "Private Tab";
 
+// Must produce the SAME key the permission/shield/zoom maps are stored under,
+// or "clear site data" looks under a key that was never written: the old
+// split("/")[0] kept the port, so clearing github.com:8443 left the real
+// github.com grants in place while the UI reported success.
 export function activeSiteForTab(tab) {
-  const url = String(tab?.url || "");
-  if (!url || url.startsWith("nova://")) return null;
-  return url.split("/")[0].toLowerCase();
+  return parseNovaUrl(tab).host || null;
 }
 
 export function normalizeBrowserUrl(url) {

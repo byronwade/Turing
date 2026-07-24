@@ -1,3 +1,5 @@
+import { parseNovaUrl } from "./url-model.js";
+
 export const DEFAULT_VAULT_ENTRIES = Object.freeze([
   Object.freeze({ id: 1, site: "linear.app", user: "byron@thorbis.com", pw: "kR7#mve2Qp!Lz9", used: "2 hours ago", totp: true }),
   Object.freeze({ id: 2, site: "github.com", user: "byronwade", pw: "Xy4$np8Wq!vB3d", used: "yesterday", passkey: true }),
@@ -21,16 +23,10 @@ const UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 const NUMBER = "23456789";
 const SYMBOL = "!@#$%^&*?-_=+";
 
+// Same host rule as everything else, so a credential offered for "github.com"
+// is decided by the same parse that decides the padlock and the shield.
 function normalizeVaultSite(input) {
-  const raw = String(input || "").trim().toLowerCase();
-  if (!raw) return "";
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return raw.split(/[/?#]/, 1)[0];
-  try {
-    const parsed = new URL(raw);
-    return parsed.hostname;
-  } catch {
-    return raw.split(/[/?#]/, 1)[0];
-  }
+  return parseNovaUrl(input).host;
 }
 
 function secureRandomInt(max, rng) {

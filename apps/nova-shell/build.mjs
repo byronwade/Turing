@@ -47,6 +47,7 @@ const linkHintsModel = resolve(here, "src/link-hints-model.js");
 const liveData = resolve(here, "src/live-data.js");
 const loadPerformance = resolve(here, "src/load-performance.js");
 const lucideShim = resolve(here, "src/lucide-shim.js");
+const novaShellCss = resolve(here, "src/nova-shell-css.js");
 const navigationChrome = resolve(here, "src/navigation-chrome.jsx");
 const navigationController = resolve(here, "src/navigation-controller.js");
 const panesModel = resolve(here, "src/panes-model.js");
@@ -231,7 +232,7 @@ if (!force) {
   }
 }
 
-const [agentAutomationModelBytes, agentModeModelBytes, agentSecurityModelBytes, adblockModelBytes, captureModelBytes, commandPaletteModelBytes, developerTestModelBytes, devtoolsModelBytes, downloadModelBytes, desktopBuildModelBytes, desktopProductionModelBytes, desktopReleaseModelBytes, desktopUpdateModelBytes, productionReleaseGateModelBytes, sourceBytes, tokenBytes, brandSourceBytes, brandAssetsManifestBytes, entryBytes, bootShellBytes, browserSessionModelBytes, engineBridgeBytes, fullShellBytes, findModelBytes, extensionsModelBytes, focusModelBytes, historyModelBytes, libraryModelBytes, linkHintsModelBytes, liveDataBytes, loadPerformanceBytes, lucideShimBytes, navigationControllerBytes, panesModelBytes, platformChromeBytes, profileSessionModelBytes, resourcesModelBytes, runtimeMetricsBytes, shellApiBytes, shellViewModelBytes, settingsModelBytes, sidebarModelBytes, siteControlsModelBytes, tabControllerBytes, tabModelBytes, testRunRequestBytes, testRunnerModelBytes, vaultModelBytes, virtualListModelBytes, windowControlsBytes, htmlBytes, shellDataBytes, testResultsBytes, packageJsonBytes, packageLockBytes] = await Promise.all([
+const [agentAutomationModelBytes, agentModeModelBytes, agentSecurityModelBytes, adblockModelBytes, captureModelBytes, commandPaletteModelBytes, developerTestModelBytes, devtoolsModelBytes, downloadModelBytes, desktopBuildModelBytes, desktopProductionModelBytes, desktopReleaseModelBytes, desktopUpdateModelBytes, productionReleaseGateModelBytes, sourceBytes, tokenBytes, brandSourceBytes, brandAssetsManifestBytes, entryBytes, bootShellBytes, browserSessionModelBytes, engineBridgeBytes, fullShellBytes, findModelBytes, extensionsModelBytes, focusModelBytes, historyModelBytes, libraryModelBytes, linkHintsModelBytes, liveDataBytes, loadPerformanceBytes, lucideShimBytes, novaShellCssBytes, navigationControllerBytes, panesModelBytes, platformChromeBytes, profileSessionModelBytes, resourcesModelBytes, runtimeMetricsBytes, shellApiBytes, shellViewModelBytes, settingsModelBytes, sidebarModelBytes, siteControlsModelBytes, tabControllerBytes, tabModelBytes, testRunRequestBytes, testRunnerModelBytes, vaultModelBytes, virtualListModelBytes, windowControlsBytes, htmlBytes, shellDataBytes, testResultsBytes, packageJsonBytes, packageLockBytes] = await Promise.all([
   readFile(agentAutomationModel),
   readFile(agentModeModel),
   readFile(agentSecurityModel),
@@ -264,6 +265,7 @@ const [agentAutomationModelBytes, agentModeModelBytes, agentSecurityModelBytes, 
   readFile(liveData),
   readFile(loadPerformance),
   readFile(lucideShim),
+  readFile(novaShellCss),
   readFile(navigationController),
   readFile(panesModel),
   readFile(platformChrome),
@@ -329,6 +331,9 @@ const inputFingerprints = {
   live_data_sha256: sha256(liveDataBytes),
   load_performance_sha256: sha256(loadPerformanceBytes),
   lucide_shim_sha256: sha256(lucideShimBytes),
+  // The stylesheet moved out of the design source; fingerprint it here so the
+  // bundle provenance still covers every input that shapes the shell.
+  nova_shell_css_sha256: sha256(novaShellCssBytes),
   navigation_controller_sha256: sha256(navigationControllerBytes),
   panes_model_sha256: sha256(panesModelBytes),
   platform_chrome_sha256: sha256(platformChromeBytes),

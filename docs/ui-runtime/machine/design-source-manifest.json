@@ -4,9 +4,9 @@
   "status": "primary_visual_reference_no_claim",
   "source_path": "docs/ui-runtime/design-lab/turing-nova-design-source.jsx",
   "captured": "2026-07-19",
-  "sha256": "99125C72DBAB8521AE397FE9BE9167045134E2F8649D3BB72D1C759BE19C80C8",
-  "byte_length": 521474,
-  "line_count": 8484,
+  "sha256": "8329440B3E706CC0ED3A5A4B4D57B5DDC0D276DE6DBFF508895A42E1EB4E1DB7",
+  "byte_length": 392235,
+  "line_count": 6907,
   "visual_authority": [
     "browser chrome hierarchy",
     "tab strip and address field composition",

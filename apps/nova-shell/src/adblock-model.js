@@ -72,6 +72,11 @@ const MAX_FILTERED_REQUESTS = 100000;
 const STRICT_CATEGORIES = new Set(["ads", "analytics", "tracker", "social", "annoyance"]);
 const STANDARD_CATEGORIES = new Set(["ads", "analytics", "tracker"]);
 
+// DELIBERATE EXCEPTION to "one parser" (url-model.js): this runs once per
+// network request — 25k of them inside an 80ms budget — and constructing a URL
+// per call does not fit. It is a tokenizer, not a second opinion: its host
+// rules (lowercase, strip userinfo, strip port, strip trailing dot) must stay
+// identical to parseNovaUrl's, and test-adblock-model asserts they agree.
 function parseHttpParts(input) {
   const raw = String(input || "").trim().slice(0, MAX_CLASSIFY_URL_LENGTH);
   if (!raw) return null;

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { parseNovaUrl } from "./src/url-model.js";
 import { performance } from "node:perf_hooks";
 import {
+  classifyAdblockRequest,
   cosmeticSelectorsForAdblock,
   filterAdblockRequests,
   normalizeAdblockLevel,
@@ -14,7 +16,27 @@ function test(name, fn) {
 }
 
 function measure(name, fn, limitMs) {
-  const started = performance.now();
+  test("the adblock host tokenizer agrees with the canonical URL parser", () => {
+  // parseHttpParts is a deliberate perf-critical duplicate of the host rules in
+  // url-model.js. If the two ever disagree, the shield is filtering a different
+  // host than the rest of the shell attributes the page to.
+  const cases = [
+    "https://doubleclick.net/x",
+    "https://a@doubleclick.net/x",
+    "https://user:pw@sub.doubleclick.net/x",
+    "https://DoubleClick.NET/x",
+    "https://doubleclick.net./x",
+    "https://doubleclick.net:8443/x",
+    "http://tracker.example.com/pixel",
+  ];
+  for (const url of cases) {
+    const viaModel = parseNovaUrl(url).host;
+    const viaShield = classifyAdblockRequest(url).host;
+    assert.equal(viaShield, viaModel, `host mismatch for ${url}`);
+  }
+});
+
+const started = performance.now();
   const value = fn();
   const ms = performance.now() - started;
   assert.ok(ms <= limitMs, `${name} took ${ms.toFixed(3)}ms, expected <= ${limitMs}ms`);

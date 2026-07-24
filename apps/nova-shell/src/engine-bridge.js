@@ -1,5 +1,57 @@
 const ENGINE_CONSOLE_PREFIX = "TURING_ENGINE_COMMAND";
 const MAX_ENGINE_PAYLOAD_BYTES = 64 * 1024;
+// Two kinds of record travel this bridge, and conflating them is what let a
+// keystroke ride the same channel that spawns processes and reparents windows.
+//
+//   observation — "the user did something". Never causes a privileged effect.
+//                 Its payload is projected below, so it cannot carry typed text
+//                 even if a caller passes some.
+//   control     — "make the host do something". Narrow, and the host acts only
+//                 on these (see EngineCommandChannel in main.rs).
+//
+// A new command type is control by default: forgetting to classify one must
+// fail towards "the host ignores it", never towards "the host runs it".
+export const ENGINE_OBSERVATION_COMMANDS = new Set([
+  "ui.control.click",
+  "ui.control.pointerdown",
+  "ui.control.input",
+  "ui.control.change",
+  "ui.keyboard",
+]);
+
+export function engineCommandChannel(type) {
+  return ENGINE_OBSERVATION_COMMANDS.has(String(type || "")) ? "observation" : "control";
+}
+
+// Observation payloads are rebuilt field by field rather than passed through.
+// This is the enforcement point for "no user content leaves the page": it holds
+// even if a future caller starts attaching the value, the URL, or the element's
+// text to one of these records.
+function projectObservationPayload(type, payload = {}) {
+  const bool = (value) => Boolean(value);
+  const count = (value) => (Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : 0);
+  const token = (value, max = 64) => String(value ?? "").slice(0, max);
+  if (type === "ui.keyboard") {
+    return {
+      // Named keys only (Enter, Escape, ArrowDown). A single printable
+      // character is content and is dropped upstream; this keeps it dropped.
+      key: typeof payload.key === "string" && [...payload.key].length > 1 ? token(payload.key, 24) : null,
+      code: token(payload.code, 32),
+      ctrl: bool(payload.ctrl),
+      meta: bool(payload.meta),
+      shift: bool(payload.shift),
+      alt: bool(payload.alt),
+    };
+  }
+  return {
+    tag: token(payload.tag, 16),
+    className: token(payload.className, 120),
+    label: token(payload.label, 120),
+    name: token(payload.name, 64),
+    valueLength: count(payload.valueLength),
+  };
+}
+
 const SUPPORTED_ENGINE_COMMANDS = new Set([
   "agent.approval.decide",
   "agent.connection.toggle",
@@ -193,9 +245,15 @@ export function installEngineBridge() {
         engineState.rejectedCommands += 1;
         return false;
       }
+      const channel = engineCommandChannel(command.type);
+      // Observation records are rebuilt from a fixed shape before they are
+      // serialized, so nothing the user typed can ride this channel.
+      const payload = channel === "observation"
+        ? projectObservationPayload(command.type, command.payload ?? {})
+        : command.payload ?? {};
       let serializedPayload;
       try {
-        serializedPayload = JSON.stringify(command.payload ?? {});
+        serializedPayload = JSON.stringify(payload);
       } catch {
         engineState.rejectedCommands += 1;
         return false;
@@ -206,8 +264,12 @@ export function installEngineBridge() {
         return false;
       }
       const payloadBytes = new TextEncoder().encode(serializedPayload).byteLength;
-      engineState.lastCommand = command;
-      commandHistory.push(command);
+      // Retain the projected form, not the caller's object: lastCommand is
+      // reachable from snapshot(), so keeping the raw payload would hand a page
+      // script exactly what the projection just removed.
+      const recorded = { ...command, payload, channel };
+      engineState.lastCommand = recorded;
+      commandHistory.push(recorded);
       if (commandHistory.length > 128) commandHistory.shift();
       document.documentElement.dataset.turingLastCommand = command.type;
       window.__TURING_OBSERVABILITY__?.recordCommand?.(command, { payloadBytes });

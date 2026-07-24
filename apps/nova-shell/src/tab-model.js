@@ -1,3 +1,4 @@
+import { parseNovaUrl } from "./url-model.js";
 export const DEFAULT_BOOT_TABS = [
   { id: 1, title: "Nova - New Tab", url: "nova://newtab", secure: true, heat: 1 },
   { id: 2, title: "Linear - The issue tracker built for speed", url: "linear.app/nova/team", secure: true, heat: 0, group: "sg1" },
@@ -58,8 +59,13 @@ export function isTrackedUrl(url) {
   return TRACKED_URL_PATTERN.test(url || "");
 }
 
+// What a tab stores and shows. Uses the canonical display form, so the value
+// can never contain userinfo — "https://apple.com@evil.example/" used to be
+// stored verbatim and then rendered with "apple.com" as the emphasized domain.
 export function cleanTabUrl(url) {
-  return String(url || "").replace(/^https?:\/\//, "");
+  const parsed = parseNovaUrl(url);
+  if (parsed.internal) return parsed.display || String(url || "");
+  return parsed.display || String(url || "").replace(/^https?:\/\//i, "");
 }
 
 // A destination is treated as not-secure only when it explicitly requests
@@ -119,7 +125,11 @@ export function resolveNavigationTarget(query) {
     };
   }
   const trimmed = query.trim();
-  let url = trimmed.replace(/^https?:\/\//, "");
+  // Canonical form, not a hand-rolled scheme strip: the old replace was
+  // case-sensitive, so "HTTP://example.com/x" kept its scheme and then broke
+  // every consumer that split the string to find a domain.
+  const parsed = parseNovaUrl(trimmed);
+  let url = parsed.internal ? trimmed : parsed.display || trimmed.replace(/^https?:\/\//i, "");
   let title = url;
   if (!url.includes(".") || url.includes(" ")) {
     title = `${trimmed} - Search`;

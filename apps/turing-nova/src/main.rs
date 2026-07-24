@@ -140,7 +140,35 @@ enum EngineCommandKind {
     UiKeyboard,
 }
 
+/// Which channel a record belongs to. The shell classifies the same way (see
+/// `engineCommandChannel` in engine-bridge.js); this side is what enforces it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EngineCommandChannel {
+    /// "The user did something." Recorded, never acted on.
+    Observation,
+    /// "Make the host do something." The only channel with effects.
+    Control,
+}
+
 impl EngineCommandKind {
+    /// Observation records describe input. They must never reach the code that
+    /// spawns processes or reparents windows — a keystroke and a process spawn
+    /// arriving on one channel at one trust level is what made the earlier
+    /// keylogging defect dangerous rather than merely embarrassing.
+    fn channel(self) -> EngineCommandChannel {
+        match self {
+            Self::UiControlClick
+            | Self::UiControlPointerdown
+            | Self::UiControlInput
+            | Self::UiControlChange
+            | Self::UiKeyboard => EngineCommandChannel::Observation,
+            // Anything not listed is control, so a new command type defaults to
+            // "the host may act on it" only after someone adds it deliberately
+            // here and in the shell's allowlist.
+            _ => EngineCommandChannel::Control,
+        }
+    }
+
     fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "agent.approval.decide" => Self::AgentApprovalDecide,
@@ -1347,6 +1375,11 @@ fn handle_host_record_line(
             record.kind.as_str(),
             record.payload_bytes
         );
+        // One gate in front of every effect. Observation records stop here:
+        // they are counted and printed, and nothing else happens.
+        if record.kind.channel() == EngineCommandChannel::Observation {
+            return;
+        }
         if is_test_run_command(record.kind) {
             run_allowlisted_test_request(root.to_path_buf(), line.to_owned());
         }
@@ -2260,6 +2293,30 @@ mod tests {
         assert_eq!(state.accepted_commands, 1);
         assert_eq!(state.last_command, Some(EngineCommandKind::TabsActivate));
         assert_eq!(state.recent_commands, vec![EngineCommandKind::TabsActivate]);
+    }
+
+    #[test]
+    fn observation_records_never_reach_host_effects() {
+        // Input records must classify as observation; anything that makes the
+        // host act must classify as control. This is the boundary that keeps a
+        // keystroke from sharing a trust level with "spawn a process".
+        for kind in [
+            EngineCommandKind::UiKeyboard,
+            EngineCommandKind::UiControlClick,
+            EngineCommandKind::UiControlPointerdown,
+            EngineCommandKind::UiControlInput,
+            EngineCommandKind::UiControlChange,
+        ] {
+            assert_eq!(kind.channel(), super::EngineCommandChannel::Observation, "{kind:?}");
+            assert!(!super::is_test_run_command(kind), "{kind:?} must not run tests");
+        }
+        for kind in [
+            EngineCommandKind::BrowserSurfaceAttach,
+            EngineCommandKind::WindowClose,
+            EngineCommandKind::TestsRun,
+        ] {
+            assert_eq!(kind.channel(), super::EngineCommandChannel::Control, "{kind:?}");
+        }
     }
 
     #[test]
