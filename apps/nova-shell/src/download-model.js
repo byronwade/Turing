@@ -13,6 +13,9 @@ export const DOWNLOAD_COMMAND_TYPES = Object.freeze({
 
 const MAX_DOWNLOADS = 5000;
 const MAX_NAME = 180;
+// Download identity: ids often *are* the filename, so creation and lookup have
+// to truncate at the same length or an item becomes unaddressable.
+const MAX_DOWNLOAD_ID = MAX_NAME;
 const MAX_ORIGIN = 255;
 const MAX_PATH = 260;
 const MAX_URL = 2048;
@@ -43,7 +46,11 @@ function bytes(value) {
 }
 
 function extensionForName(name = "") {
-  const clean = String(name || "").split(/[?#]/)[0];
+  // Windows strips trailing dots, spaces and invalid characters when a file is
+  // written, so "setup.exe." reaches disk as "setup.exe". Normalize the same
+  // way before reading the extension, or those names slip past the
+  // dangerous-extension block.
+  const clean = String(name || "").split(/[?#]/)[0].replace(/[.\s:<>"|*?\\/]+$/, "");
   const dot = clean.lastIndexOf(".");
   if (dot < 0 || dot === clean.length - 1) return "";
   return clean.slice(dot + 1).toLowerCase();
@@ -90,7 +97,7 @@ export function normalizeDownloadRequest(input = {}, now = Date.now()) {
   const blocked = dangerous && !allowDangerous;
   return {
     ok: Boolean(href && origin && suggestedName),
-    id: text(input.id || `dl-${now}`, 80),
+    id: text(input.id || `dl-${now}`, MAX_DOWNLOAD_ID),
     url: href,
     name: suggestedName,
     origin,
@@ -189,7 +196,10 @@ function rememberLookup(items, map) {
 }
 
 export function applyDownloadEvent(items = [], event = {}) {
-  const id = text(event.id || event.name, 80);
+  // Must use the same limit the lookup is keyed on; truncating to 80 here while
+  // items keep their full name made every 81+ character filename unaddressable,
+  // so pause/resume/retry/remove silently did nothing.
+  const id = text(event.id || event.name, MAX_DOWNLOAD_ID);
   const action = text(event.action || event.type, 32);
   const lookup = lookupForItems(items);
   if (action === "start") {

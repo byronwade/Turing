@@ -67,13 +67,17 @@ export const TopTabChip = memo(function TopTabChip({
       onMouseUp={onMouseUp}
       onMouseLeave={onMouseLeave}
       title={title}>
-      <span className="tst" aria-hidden>
+      {/* Decorative (favicon/spinner) except when it holds the mute button —
+          hiding a focusable control from assistive tech makes it unusable. */}
+      <span className="tst" aria-hidden={tab.audio ? undefined : true}>
         {showAddress && tab.status !== "loading" && <span className="tsearch"><Search size={10.5} /></span>}
         {tab.status === "loading" ? <i className="tspin" />
         : tab.status === "error" ? <i className="terr" title="Couldn’t load — click to retry" />
         : tab.pin ? <Pin size={10} color="var(--tx3)" />
         : tab.audio ? (
-          <button className="aud" title={tab.audio === "muted" ? "Auto-muted — tap to unmute" : "Playing — tap to mute"}
+          <button className="aud"
+            title={tab.audio === "muted" ? "Auto-muted — tap to unmute" : "Playing — tap to mute"}
+            aria-label={tab.audio === "muted" ? "Unmute tab" : "Mute tab"}
             onClick={onAudioToggle}>
             {tab.audio === "muted" ? <VolumeX size={11} /> : <Volume2 size={11} color="var(--ac)" />}
           </button>
@@ -104,9 +108,11 @@ export const TopTabFoldedGroup = memo(function TopTabFoldedGroup({
   return (
     <div className={"ttab fold" + (agentActive ? (agentWaiting ? " agentwait" : " agenton") : "")}
       data-gid={groupId} data-flip={"g" + groupId}
+      role="button" tabIndex={0} aria-expanded={false}
       title={name + " — " + count + " tabs · click to expand" + (agentActive ? (agentWaiting ? " · agent needs your approval inside" : " · an agent is working in here") : "")}
       onPointerDown={onPointerDown}
-      onClick={onClick}>
+      onClick={onClick}
+      onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (onClick) onClick(event); } }}>
       <span className="tst"><i className="gdot" style={{ background: color }} /></span>
       <span className="ttl">{name}</span>
       {agentActive && <span className="agdot" aria-hidden />}

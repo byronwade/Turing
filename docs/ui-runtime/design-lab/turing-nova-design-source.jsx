@@ -12,6 +12,7 @@ import {
   mergeDuplicateTabsState,
   recordTabHistory,
   requestedTabCountFromLocation,
+  scrollMemoryKey,
   tabHistoriesFor,
   tidyTabsState,
   setTabGroupState,
@@ -1954,8 +1955,19 @@ function useVirtual(ref, rowH, count, over = 6) {
 }
 
 /* ---------- primitives ---------- */
-const Toggle = memo(function Toggle({ on, onClick }) {
-  return <div className={"sw" + (on ? " on" : "")} role="switch" aria-checked={on} onClick={onClick} />;
+// Every preference in Settings is one of these, so it has to be operable from
+// the keyboard: role="switch" alone is announced but unreachable without a
+// tabIndex and an Enter/Space handler.
+const Toggle = memo(function Toggle({ on, onClick, label }) {
+  return (
+    <div className={"sw" + (on ? " on" : "")} role="switch" aria-checked={on} aria-label={label}
+      tabIndex={0} onClick={onClick}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        if (onClick) onClick(event);
+      }} />
+  );
 });
 
 const Row = memo(function Row({ icon, title, desc, children }) {
@@ -2346,7 +2358,17 @@ export default function Nova() {
       const mod = e.metaKey || e.ctrlKey;
       const typing = /^(input|textarea)$/i.test(e.target.tagName || "");
       if (e.key === "Meta" || e.key === "Control") { setModHeld(true); return; }
-      if (e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key)) {
+      // Spaces live on ⌃1-9, tabs on ⌘1-9. On Windows both are the same physical
+      // key, and the documented shortcut there is Ctrl+1-9 = jump to tab, so the
+      // space branch must not swallow it (it would switch space instead).
+      if (e.ctrlKey && !e.metaKey && !e.altKey && platform !== "windows" && /^[1-9]$/.test(e.key)) {
+        e.preventDefault();
+        const s = spaceRef.current.spaces[+e.key - 1];
+        if (s) spaceRef.current.switchSpace(s.id);
+        return;
+      }
+      // Windows equivalent for spaces: Ctrl+Alt+1-9.
+      if (e.ctrlKey && e.altKey && platform === "windows" && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
         const s = spaceRef.current.spaces[+e.key - 1];
         if (s) spaceRef.current.switchSpace(s.id);
@@ -2844,9 +2866,15 @@ export default function Nova() {
   // visible set: cost-aware walk (collapsed group ≈ one small segment), active always visible
   const { visTabs, hidTabs } = useMemo(() => computeVisibleTabs(tabs, groups, active, visBudget), [tabs, visBudget, active, groups]);
   const browserSession = useMemo(() => buildBrowserSessionView({ tabs, activeTabId: active, maxActiveLoads: 3 }), [tabs, active]);
+  // Only the "newtab" view renders the page surface; every other view (settings,
+  // history, downloads, …) replaces it. The native content window is parented
+  // over that rect, so it has to be detached whenever we leave the page view --
+  // otherwise it keeps covering the shell UI that took its place.
   const activeBrowserSurface = useMemo(() => (
-    browserSession.rows.find((row) => row.active && row.href && row.actualNetwork) || null
-  ), [browserSession.rows]);
+    view === "newtab"
+      ? browserSession.rows.find((row) => row.active && row.href && row.actualNetwork) || null
+      : null
+  ), [browserSession.rows, view]);
   const [surfaceRectTick, setSurfaceRectTick] = useState(0);
   useLayoutEffect(() => {
     if (typeof window === "undefined") return;
@@ -3754,7 +3782,7 @@ export default function Nova() {
               </div>
             </div>
           ) :
-          tab.status === "error" ? <ErrorPage key={"err" + tab.id} tab={tab} note={note} onRetry={() => { markLoading(tab.id); note("Retrying " + tab.url.split("/")[0] + "…"); }} onResources={() => goRef.current("resources")} /> :
+          tab.status === "error" ? <ErrorPage key={"err" + tab.id} tab={tab} note={note} onRetry={() => { reloadTab(tab.id); note("Retrying " + tab.url.split("/")[0] + "…"); }} onResources={() => goRef.current("resources")} /> :
           <SitePage key={tab.id + tab.url} tab={tab} mem={scrollMem} reader={readerIds[tab.id]} zoom={(zoomMap[tab.url.split("/")[0]] || 1) * textScale} onDir={(h) => flags.autozen && !zen && setAutoHide(h)} onAsk={setSelPill}
             boost={boosts[tab.url.split("/")[0]]} translated={translated[tab.id]} onShowOriginal={() => setTranslated((m) => ({ ...m, [tab.id]: false }))}
             onLittle={(u) => setLittle({ url: u })} onBrowserLoad={activeLoadEvent} />)}
@@ -3765,7 +3793,7 @@ export default function Nova() {
           shellData={shellData}
           agentLog={agentLog} setAgentLog={setAgentLog} agentCaps={agentCaps} setAgentCaps={setAgentCaps}
           watches={watches} setWatches={setWatches} conns={conns} setConns={setConns} />}
-        {view === "history" && <HistoryPage entries={historyEntries} onDel={delHistory} onBulkDel={delHistoryBulk} note={note} />}
+        {view === "history" && <HistoryPage entries={historyEntries} onDel={delHistory} onBulkDel={delHistoryBulk} onOpen={openInNew} note={note} />}
         {view === "agents" && (
           <AgentsPage sec={agentSec} setSec={setAgentSec} log={agentLog} setLog={setAgentLog}
             caps={agentCaps} setCaps={setAgentCaps} sched={sched} setSched={setSched}
@@ -4221,15 +4249,18 @@ const SitePage = memo(function SitePage({ tab, onDir, mem, reader, zoom = 1, onA
   const [hoverLink, setHoverLink] = useState(null);
   const lastY = useRef(0);
   const ref = useRef(null);
+  // Scroll offsets are remembered per page, not per tab: keying on the tab id
+  // alone made a freshly navigated page open at the previous page's offset.
+  const scrollKey = scrollMemoryKey(tab.id, tab.url);
   useEffect(() => {
-    if (ref.current && mem && mem.current[tab.id]) {
-      ref.current.scrollTop = mem.current[tab.id];
-      lastY.current = mem.current[tab.id];
+    if (ref.current && mem && mem.current[scrollKey]) {
+      ref.current.scrollTop = mem.current[scrollKey];
+      lastY.current = mem.current[scrollKey];
     }
   }, []);
   const onScroll = (e) => {
     const y = e.target.scrollTop;
-    if (mem) mem.current[tab.id] = y;
+    if (mem) mem.current[scrollKey] = y;
     if (!onDir) return;
     const dy = y - lastY.current;
     lastY.current = y;
@@ -4855,7 +4886,10 @@ function SettingsPage({ sec, setSec, flags, toggle, tabPos, setTabPos, textScale
             <div key={gi}>
               {grp.g && <div className="grp">{grp.g}</div>}
               {items.map(([id, label, Ic]) => (
-                <a key={id} className={sec === id ? "on" : ""} onClick={() => { setSec(id); setNavQ(""); }}><Ic size={16} />{label}</a>
+                <a key={id} className={sec === id ? "on" : ""} role="button" tabIndex={0}
+                  aria-current={sec === id ? "page" : undefined}
+                  onClick={() => { setSec(id); setNavQ(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSec(id); setNavQ(""); } }}><Ic size={16} />{label}</a>
               ))}
             </div>
           ); })}
@@ -4959,7 +4993,7 @@ function DeveloperSec({ flags, toggle, shellData }) {
   );
 }
 
-function SW({ k, flags, toggle }) { return <Toggle on={flags[k]} onClick={() => toggle(k)} />; }
+function SW({ k, flags, toggle, label }) { return <Toggle on={flags[k]} onClick={() => toggle(k)} label={label || k} />; }
 
 function PrivacySec({ flags, toggle }) {
   return (
@@ -5346,7 +5380,7 @@ function DownloadsSettings({ flags, toggle, note }) {
 function ExtensionsInline() { return <ExtensionsPage embedded />; }
 
 /* ---------- History page (virtualized) ---------- */
-function HistoryPage({ entries = HISTORY, onDel, onBulkDel, note }) {
+function HistoryPage({ entries = HISTORY, onDel, onBulkDel, onOpen, note }) {
   const [q, setQ] = useState("");
   const [range, setRange] = useState("all");
   const [focus, setFocus] = useState(false);
@@ -5412,8 +5446,24 @@ function HistoryPage({ entries = HISTORY, onDel, onBulkDel, note }) {
       {sel.size > 0 && (
         <div className="selbar">
           <span className="n">{sel.size} selected</span>
-          <button className="hclear" onClick={() => { note && note("Opened " + sel.size + " pages in new tabs"); setSel(new Set()); }}>Open all</button>
-          <button className="hclear" onClick={() => { note && note(sel.size + " links copied"); setSel(new Set()); }}>Copy links</button>
+          <button className="hclear" onClick={() => {
+            const urls = entries.filter((e) => sel.has(e.id)).map((e) => e.u).filter(Boolean);
+            if (!onOpen || !urls.length) { note && note("Nothing to open"); return; }
+            urls.forEach((u) => onOpen(u));
+            note && note("Opened " + urls.length + " page" + (urls.length === 1 ? "" : "s") + " in new tabs");
+            setSel(new Set());
+          }}>Open all</button>
+          <button className="hclear" onClick={async () => {
+            const urls = entries.filter((e) => sel.has(e.id)).map((e) => e.u).filter(Boolean);
+            if (!urls.length) { note && note("Nothing to copy"); return; }
+            try {
+              await navigator.clipboard.writeText(urls.join("\n"));
+              note && note(urls.length + " link" + (urls.length === 1 ? "" : "s") + " copied");
+              setSel(new Set());
+            } catch {
+              note && note("Couldn't copy — clipboard unavailable");
+            }
+          }}>Copy links</button>
           <button className="hclear" style={{ color: "var(--bad)" }} onClick={() => { const ids = [...sel]; onBulkDel ? onBulkDel(ids) : ids.forEach(onDel); note && note("Removed " + ids.length + " entries"); setSel(new Set()); }}>Remove</button>
           <button className="x" onClick={() => setSel(new Set())}><X size={13} /></button>
         </div>

@@ -564,11 +564,13 @@ export function buildCommandPaletteList({
     .slice(0, ql ? 4 : 3)
     .map((tab) => ["tab", tab.label || tab.title, tab.url, "LayoutGrid", "tab:" + tab.id]);
 
+  // Filter before slicing, like tabItems above: slicing first meant a search
+  // could only ever find the 3 most recently closed tabs.
   const closedItems = closed
     .map((tab, index) => [tab, index])
     .reverse()
-    .slice(0, 3)
     .filter(([tab]) => !ql || (tab.label || tab.title || "").toLowerCase().includes(ql))
+    .slice(0, 3)
     .map(([tab, index]) => ["closed", tab.label || tab.title, tab.url, "HistoryIcon", "reopenat:" + index]);
 
   const layoutItems = layouts

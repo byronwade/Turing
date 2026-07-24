@@ -79,8 +79,13 @@ function parseHttpParts(input) {
   if (scheme && !/^https?$/i.test(scheme[1])) return null;
   const rest = scheme ? raw.slice(scheme[0].length) : raw;
   const hostPart = rest.split(/[/?#]/, 1)[0];
-  if (!hostPart || /\s|@/.test(hostPart)) return null;
-  const host = hostPart.replace(/:\d+$/, "").toLowerCase();
+  if (!hostPart || /\s/.test(hostPart)) return null;
+  // Strip userinfo ("user:pass@host") before reading the host, otherwise
+  // "https://a@doubleclick.net/" would parse as a non-http URL and skip the
+  // filter entirely. A trailing dot is dropped too so "doubleclick.net." and
+  // "doubleclick.net" are the same host to the rules below.
+  const authority = hostPart.slice(hostPart.lastIndexOf("@") + 1);
+  const host = authority.replace(/:\d+$/, "").replace(/\.+$/, "").toLowerCase();
   if (!host || !host.includes(".")) return null;
   return {
     hostname: host,
@@ -102,31 +107,41 @@ function sameOrSubdomain(hostname, suffix) {
   return hostname === suffix || hostname.endsWith(`.${suffix}`);
 }
 
-function mightMatchAdblockRule(host, path) {
-  return host.includes("ad")
-    || host.includes("analytics")
-    || host.includes("doubleclick")
-    || host.includes("criteo")
-    || host.includes("taboola")
-    || host.includes("outbrain")
-    || host.includes("hotjar")
-    || host.includes("fullstory")
-    || host.includes("segment")
-    || host.includes("amplitude")
-    || host.includes("facebook")
-    || host.includes("track")
-    || host.includes("metrics")
-    || path.includes("/ad")
-    || path.includes("banner")
-    || path.includes("collect")
-    || path.includes("pixel")
-    || path.includes("gtm.js")
-    || path.includes("analytics")
-    || path.includes("track")
-    || path.includes("intercom")
-    || path.includes("chat-widget")
-    || path.includes("newsletter-popup")
-    || path.includes("cookie-banner");
+// Cheap reject test, compiled from the rules themselves. Every rule family
+// matches by substring/suffix/prefix, so a regex of the same needles is a
+// strict superset: a miss here cannot be a match below. Deriving it (rather
+// than hand-maintaining a keyword list) is what keeps it honest — an earlier
+// hardcoded version silently disabled rules it forgot to mention, and knew
+// nothing about caller-supplied rules.
+const prefilterCache = new WeakMap();
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function compilePrefilter(rules) {
+  const cached = prefilterCache.get(rules);
+  if (cached) return cached;
+  const needles = (list) => (list || []).map(([needle]) => escapeRegExp(needle)).filter(Boolean);
+  const hostNeedles = [...needles(rules.domainSuffixes), ...needles(rules.hostPrefixes)];
+  const pathNeedles = [...needles(rules.pathContains), ...needles(rules.strictPathContains)];
+  const compiled = {
+    host: hostNeedles.length ? new RegExp(hostNeedles.join("|")) : null,
+    path: pathNeedles.length ? new RegExp(pathNeedles.join("|")) : null,
+  };
+  prefilterCache.set(rules, compiled);
+  return compiled;
+}
+
+function mightMatchAdblockRule(host, path, rules, pathRules) {
+  let prefilter;
+  try {
+    prefilter = compilePrefilter(rules);
+  } catch {
+    return true; // Unusable rules object: fall through to the precise loops.
+  }
+  if (prefilter.host && prefilter.host.test(host)) return true;
+  return Boolean(pathRules && prefilter.path && prefilter.path.test(path));
 }
 
 function firstPartyHost(firstPartyOrigin) {
@@ -142,7 +157,11 @@ export function normalizeAdblockLevel(level = "standard") {
   return normalized === "off" || normalized === "strict" ? normalized : "standard";
 }
 
-export function classifyAdblockRequest(url, { firstPartyOrigin = null, rules = DEFAULT_ADBLOCK_RULES } = {}) {
+export function classifyAdblockRequest(url, {
+  firstPartyOrigin = null,
+  rules = DEFAULT_ADBLOCK_RULES,
+  pathRules = true,
+} = {}) {
   const parsed = parseHttpParts(url);
   if (!parsed) {
     return { matched: false, category: null, reason: "not-http", host: null };
@@ -151,7 +170,7 @@ export function classifyAdblockRequest(url, { firstPartyOrigin = null, rules = D
   const path = parsed.pathnameSearch;
   const firstParty = firstPartyHost(firstPartyOrigin);
 
-  if (!mightMatchAdblockRule(host, path)) {
+  if (!mightMatchAdblockRule(host, path, rules, pathRules)) {
     return { matched: false, category: null, reason: "no-match", host, firstParty: host === firstParty };
   }
 
@@ -161,11 +180,13 @@ export function classifyAdblockRequest(url, { firstPartyOrigin = null, rules = D
   for (const [prefix, category] of rules.hostPrefixes || []) {
     if (host.startsWith(prefix)) return { matched: true, category, reason: `host:${prefix}`, host, firstParty: host === firstParty };
   }
-  for (const [needle, category] of rules.pathContains || []) {
-    if (path.includes(needle)) return { matched: true, category, reason: `path:${needle}`, host, firstParty: host === firstParty };
-  }
-  for (const [needle, category] of rules.strictPathContains || []) {
-    if (path.includes(needle)) return { matched: true, category, reason: `strict-path:${needle}`, host, firstParty: host === firstParty };
+  if (pathRules) {
+    for (const [needle, category] of rules.pathContains || []) {
+      if (path.includes(needle)) return { matched: true, category, reason: `path:${needle}`, host, firstParty: host === firstParty };
+    }
+    for (const [needle, category] of rules.strictPathContains || []) {
+      if (path.includes(needle)) return { matched: true, category, reason: `strict-path:${needle}`, host, firstParty: host === firstParty };
+    }
   }
   return { matched: false, category: null, reason: "no-match", host, firstParty: host === firstParty };
 }
@@ -173,12 +194,20 @@ export function classifyAdblockRequest(url, { firstPartyOrigin = null, rules = D
 export function resolveAdblockDecision(url, {
   enabled = true,
   firstPartyOrigin = null,
-  resourceType = "document",
+  resourceType = "subresource",
   siteLevel = "standard",
   rules = DEFAULT_ADBLOCK_RULES,
 } = {}) {
   const level = normalizeAdblockLevel(siteLevel);
-  const classification = classifyAdblockRequest(url, { firstPartyOrigin, rules });
+  // Path rules ("/pixel", "/collect", "/banner") describe subresources. A
+  // top-level page whose own URL happens to contain one — en.wikipedia.org's
+  // "/wiki/Pixel", github.com's "/collections/..." — is not a tracker, so match
+  // documents on host rules only.
+  const classification = classifyAdblockRequest(url, {
+    firstPartyOrigin,
+    rules,
+    pathRules: resourceType !== "document",
+  });
   if (!enabled) return { action: "allow", level, ...classification, reason: "global-disabled" };
   if (level === "off") return { action: "allow", level, ...classification, reason: "site-shield-off" };
   if (!classification.matched) return { action: "allow", level, ...classification };

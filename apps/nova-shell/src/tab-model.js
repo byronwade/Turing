@@ -627,3 +627,18 @@ export function buildTabSearchView({
     noResults: rows.length > 0 && results.length === 0,
   };
 }
+
+// Scroll offsets are remembered per (tab, page) rather than per tab, so a tab
+// that navigates elsewhere starts at the top instead of inheriting the previous
+// page's offset. Going back to a page restores where the reader left it.
+export function scrollMemoryKey(tabId, url) {
+  return `${tabId}\n${String(url || "")}`;
+}
+
+export function forgetTabScrollMemory(memory, tabId) {
+  if (!memory) return;
+  const prefix = `${tabId}\n`;
+  for (const key of Object.keys(memory)) {
+    if (key.startsWith(prefix)) delete memory[key];
+  }
+}

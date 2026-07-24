@@ -111,7 +111,9 @@ export function resolveBrowserLoadTarget(tabOrUrl, options = {}) {
   }
 
   if (options.adblock) {
-    const decision = resolveAdblockDecision(normalized.href, options.adblock);
+    // This resolves a top-level page load, so the shield judges it as a
+    // document (host rules only) regardless of what the caller passed.
+    const decision = resolveAdblockDecision(normalized.href, { ...options.adblock, resourceType: "document" });
     if (decision.action === "block") {
       return {
         ...normalized,

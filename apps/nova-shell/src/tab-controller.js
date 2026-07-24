@@ -12,6 +12,7 @@ import {
   createNewTab,
   createOpenedTab,
   duplicateTabState,
+  forgetTabScrollMemory,
   removeTabHistory,
   reopenTabState,
 } from "./tab-model.js";
@@ -93,7 +94,7 @@ export function useTabLifecycleController({
       if (!next) return tabs;
       closedRef.current.push(next.closedTab);
       if (closedRef.current.length > 20) closedRef.current.shift();
-      delete scrollMem.current[id];
+      forgetTabScrollMemory(scrollMem.current, id);
       if (next.activeTabId !== activeRef.current || next.createdFreshTab) {
         setActive(next.activeTabId);
         setView("newtab");
