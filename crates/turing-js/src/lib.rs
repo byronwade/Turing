@@ -157,7 +157,7 @@ mod regex;
 pub use regex::CompiledRegex;
 
 /// A construct this implementation does not model, or a program error.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum JsError {
     /// The lexer met a character it cannot start a token with.
     UnexpectedCharacter { character: char, offset: usize },
@@ -188,6 +188,37 @@ pub enum JsError {
     },
     /// A bound operation refused or failed.
     HostOperationFailed { name: String, message: String },
+    /// A value raised by a `throw` statement (or re-raised into a `catch`).
+    /// Carries the thrown value so a `catch (e)` binding can observe it. This
+    /// is the only `JsError` whose payload is a first-class `Value`, which is
+    /// why `JsError` cannot derive `Eq` (a `Value` may be a non-`Eq` number).
+    Thrown(Value),
+}
+
+impl JsError {
+    /// Whether a `try`/`catch` may intercept this error. Resource-exhaustion
+    /// bounds stay fatal so a page cannot swallow them in a loop to keep
+    /// exploiting the engine; every other runtime error is catchable, as in
+    /// real JS.
+    fn is_catchable(&self) -> bool {
+        !matches!(
+            self,
+            Self::StepLimitExceeded { .. }
+                | Self::ByteLimitExceeded { .. }
+                | Self::NestingTooDeep { .. }
+        )
+    }
+
+    /// The value a `catch` binding receives. An explicit `throw` keeps its
+    /// exact value; any other runtime error is surfaced as its message string
+    /// (this engine has no `Error` object type, and real `catch` bodies here
+    /// either ignore the binding or read no structured field of it).
+    fn into_caught_value(self) -> Value {
+        match self {
+            Self::Thrown(value) => value,
+            other => Value::String(other.to_string()),
+        }
+    }
 }
 
 impl fmt::Display for JsError {
@@ -243,6 +274,7 @@ impl fmt::Display for JsError {
             Self::StepLimitExceeded { limit } => {
                 write!(formatter, "execution exceeded {limit} instructions")
             }
+            Self::Thrown(value) => write!(formatter, "uncaught {value}"),
         }
     }
 }
@@ -472,10 +504,6 @@ const KEYWORDS: &[&str] = &[
 /// in this table.
 const REFUSED_KEYWORDS: &[(&str, &str)] = &[
     ("class", "class"),
-    ("try", "try/catch"),
-    ("catch", "try/catch"),
-    ("finally", "try/catch"),
-    ("throw", "throw"),
     ("async", "async functions"),
     ("await", "await"),
     ("yield", "generators"),
@@ -648,7 +676,9 @@ fn lex(source: &str, tolerate_unknown: bool) -> Result<(Vec<Token>, Vec<usize>),
         // does not lex as `==` followed by `=`.
         let three = source.get(index..index + 3).unwrap_or("");
         let two = source.get(index..index + 2).unwrap_or("");
-        if matches!(three, "===" | "!==") {
+        // `>>>` (unsigned right shift) before the two-character `>>` match,
+        // longest-first, so it is not mis-lexed as `>>` followed by `>`.
+        if matches!(three, "===" | "!==" | ">>>") {
             starts.push(index);
             tokens.push(Token::Punct(three.to_string()));
             index += 3;
@@ -682,6 +712,8 @@ fn lex(source: &str, tolerate_unknown: bool) -> Result<(Vec<Token>, Vec<usize>),
             "==" | "!="
                 | "<="
                 | ">="
+                | "<<"
+                | ">>"
                 | "&&"
                 | "||"
                 | "??"
@@ -698,7 +730,7 @@ fn lex(source: &str, tolerate_unknown: bool) -> Result<(Vec<Token>, Vec<usize>),
             index += 2;
             continue;
         }
-        if b"+-*/%<>=!(){};,.[]:?".contains(&byte) {
+        if b"+-*/%<>=!(){};,.[]:?&|^~".contains(&byte) {
             starts.push(index);
             tokens.push(Token::Punct((byte as char).to_string()));
             index += 1;
@@ -1240,6 +1272,17 @@ enum Stmt {
         min_arity: usize,
     },
     Return(Option<Expr>),
+    /// `try { body } catch (param?) { catch_body }`. A catchable runtime error
+    /// raised while `body` runs transfers control to `catch_body` with the
+    /// caught value bound to `param` (if named). `finally` is refused at parse
+    /// time (0 real Nova uses).
+    Try {
+        body: Vec<Stmt>,
+        catch_param: Option<String>,
+        catch_body: Vec<Stmt>,
+    },
+    /// `throw expr;` — raises `expr`'s value as a catchable exception.
+    Throw(Expr),
 }
 
 // -- parser --------------------------------------------------------------
@@ -1614,6 +1657,15 @@ impl<'a> Parser<'a> {
             self.position += 1;
             self.eat_punct(";");
             return Ok(Stmt::Continue);
+        }
+        if self.check_keyword("throw") {
+            self.position += 1;
+            let value = self.parse_expression()?;
+            self.eat_punct(";");
+            return Ok(Stmt::Throw(value));
+        }
+        if self.check_keyword("try") {
+            return self.parse_try();
         }
         if self.eat_punct("{") {
             let mut statements = Vec::new();
@@ -2005,12 +2057,58 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_logical_and(&mut self) -> Result<Expr, JsError> {
-        let mut left = self.parse_equality()?;
+        let mut left = self.parse_bitwise_or()?;
         while self.check_punct("&&") {
             self.position += 1;
-            let right = Box::new(self.parse_equality()?);
+            let right = Box::new(self.parse_bitwise_or()?);
             left = Expr::Logical {
                 operator: "&&".to_string(),
+                left: Box::new(left),
+                right,
+            };
+        }
+        Ok(left)
+    }
+
+    // Bitwise precedence sits between the logical operators and equality, in
+    // the ECMAScript order OR (`|`) looser than XOR (`^`) looser than AND
+    // (`&`). Each is left-associative and lower-binding than equality, so
+    // `a & b == c` parses as `a & (b == c)` — matching real JS.
+    fn parse_bitwise_or(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_bitwise_xor()?;
+        while self.check_punct("|") {
+            self.position += 1;
+            let right = Box::new(self.parse_bitwise_xor()?);
+            left = Expr::Binary {
+                operator: "|".to_string(),
+                left: Box::new(left),
+                right,
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_bitwise_xor(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_bitwise_and()?;
+        while self.check_punct("^") {
+            self.position += 1;
+            let right = Box::new(self.parse_bitwise_and()?);
+            left = Expr::Binary {
+                operator: "^".to_string(),
+                left: Box::new(left),
+                right,
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_bitwise_and(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_equality()?;
+        while self.check_punct("&") {
+            self.position += 1;
+            let right = Box::new(self.parse_equality()?);
+            left = Expr::Binary {
+                operator: "&".to_string(),
                 left: Box::new(left),
                 right,
             };
@@ -2039,10 +2137,33 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, JsError> {
-        let mut left = self.parse_additive()?;
+        let mut left = self.parse_shift()?;
         loop {
             let operator = match self.peek() {
                 Token::Punct(value) if matches!(value.as_str(), "<" | ">" | "<=" | ">=") => {
+                    value.clone()
+                }
+                _ => break,
+            };
+            self.position += 1;
+            let right = Box::new(self.parse_shift()?);
+            left = Expr::Binary {
+                operator,
+                left: Box::new(left),
+                right,
+            };
+        }
+        Ok(left)
+    }
+
+    // Shifts bind tighter than the relational operators and looser than
+    // addition, so `a + b << c` parses as `(a + b) << c` and `a << b < c` as
+    // `(a << b) < c` — the ECMAScript order.
+    fn parse_shift(&mut self) -> Result<Expr, JsError> {
+        let mut left = self.parse_additive()?;
+        loop {
+            let operator = match self.peek() {
+                Token::Punct(value) if matches!(value.as_str(), "<<" | ">>" | ">>>") => {
                     value.clone()
                 }
                 _ => break,
@@ -2092,6 +2213,55 @@ impl<'a> Parser<'a> {
             };
         }
         Ok(left)
+    }
+
+    /// `try { ... } catch (e?) { ... }`, cursor at `try`. `catch` is required;
+    /// `finally` is refused (0 real Nova uses; its run-on-every-exit semantics
+    /// through `return`/`break`/`continue` are deferred rather than dropped).
+    fn parse_try(&mut self) -> Result<Stmt, JsError> {
+        self.position += 1; // `try`
+        let body = self.parse_brace_block()?;
+        if !self.check_keyword("catch") {
+            return Err(JsError::Unsupported {
+                feature: "`try` without `catch` (including `try`/`finally`)".to_string(),
+            });
+        }
+        self.position += 1; // `catch`
+        let catch_param = if self.eat_punct("(") {
+            let Token::Ident(name) = self.advance() else {
+                return Err(JsError::UnexpectedToken {
+                    found: "token".to_string(),
+                    expected: "a catch binding name".to_string(),
+                });
+            };
+            self.expect_punct(")")?;
+            Some(name)
+        } else {
+            None
+        };
+        let catch_body = self.parse_brace_block()?;
+        if self.check_keyword("finally") {
+            return Err(JsError::Unsupported {
+                feature: "`finally` (0 real Nova uses; run-on-every-exit semantics deferred)"
+                    .to_string(),
+            });
+        }
+        Ok(Stmt::Try {
+            body,
+            catch_param,
+            catch_body,
+        })
+    }
+
+    /// Parses `{ statements }`, cursor at the opening `{`.
+    fn parse_brace_block(&mut self) -> Result<Vec<Stmt>, JsError> {
+        self.expect_punct("{")?;
+        let mut statements = Vec::new();
+        while !self.check_punct("}") && !matches!(self.peek(), Token::Eof) {
+            statements.push(self.parse_statement()?);
+        }
+        self.expect_punct("}")?;
+        Ok(statements)
     }
 
     /// `for (init; condition; update) body`, desugared to a block holding the
@@ -2251,7 +2421,7 @@ impl<'a> Parser<'a> {
         // operator between two already-parsed operands. The same
         // both-unary-and-binary token already works this way for `-`.
         if let Token::Punct(value) = self.peek()
-            && matches!(value.as_str(), "-" | "!" | "+")
+            && matches!(value.as_str(), "-" | "!" | "+" | "~")
         {
             let operator = value.clone();
             self.position += 1;
@@ -3810,6 +3980,16 @@ pub enum Op {
     /// Pop a function or closure value and queue it as a microtask, pushing
     /// `undefined` (`queueMicrotask`'s own return value).
     QueueMicrotask,
+    /// Pop the delay (a number, in ms) then a function/closure; register a
+    /// timer callback and push its numeric handle. `repeating` is `false` for
+    /// `setTimeout` (fires once) and `true` for `setInterval` (re-arms to the
+    /// same delay each time it fires).
+    QueueTimer { repeating: bool },
+    /// Pop a timer handle and cancel the matching pending timer if it is still
+    /// pending; push `undefined`. An unknown handle is a no-op, as
+    /// `clearTimeout`/`clearInterval` are in real JS (and either clears either,
+    /// which is why both compile to this one op).
+    ClearTimer,
     /// Pop key then object; push the property value, or `undefined`.
     GetProperty,
     /// Pop value, key, object; set the property and push the value back.
@@ -3866,6 +4046,21 @@ pub enum Op {
     /// coerced to numbers before arithmetic or comparison.
     ToNumber,
     Not,
+    /// Bitwise operators. All coerce their operands with ECMAScript ToInt32
+    /// (ToUint32 for the left of `>>>` and both shift counts), operate on the
+    /// 32-bit integer, and push the result back as a `Number`. The shift
+    /// count is masked to its low 5 bits, so `1 << 33` is `1 << 1`.
+    BitAnd,
+    BitOr,
+    BitXor,
+    /// Prefix `~x` — bitwise NOT of ToInt32(x).
+    BitNot,
+    ShiftLeft,
+    /// Sign-propagating (arithmetic) right shift, so `-8 >> 1` is `-4`.
+    ShiftRight,
+    /// Zero-filling (logical) right shift over ToUint32, so `-1 >>> 28` is
+    /// `15` — distinct from `>>`, which keeps the sign.
+    UnsignedShiftRight,
     /// Loose equality, which applies numeric coercion between types.
     Equal,
     /// Strict equality, which requires matching types.
@@ -3905,6 +4100,15 @@ pub enum Op {
     },
     /// Return the top of stack from the current function.
     Return,
+    /// Enter a `try` region: register a handler whose `catch` block starts at
+    /// this instruction index. The VM records the current operand-stack depth
+    /// alongside it, so a later error can restore the stack before running the
+    /// `catch` block.
+    PushHandler(usize),
+    /// Leave the most recent `try` region because its body completed normally.
+    PopHandler,
+    /// Pop a value and raise it as a catchable `throw`.
+    Throw,
 }
 
 /// A compiled function.
@@ -4498,6 +4702,47 @@ impl Compiler {
                 }
                 self.code.push(Op::Return);
             }
+            Stmt::Throw(value) => {
+                self.expression(value)?;
+                self.code.push(Op::Throw);
+            }
+            Stmt::Try {
+                body,
+                catch_param,
+                catch_body,
+            } => {
+                // Register the handler (target patched once the catch block's
+                // start is known), run the body, then remove the handler and
+                // jump past the catch block on normal completion.
+                let handler = self.code.len();
+                self.code.push(Op::PushHandler(usize::MAX));
+                self.push_scope();
+                for inner in body {
+                    self.statement(inner)?;
+                }
+                self.pop_scope();
+                self.code.push(Op::PopHandler);
+                let jump_over_catch = self.emit_jump();
+                // Catch entry: the VM has truncated the stack to the try-entry
+                // depth and pushed the caught value, so it is on top here.
+                let catch_ip = self.code.len();
+                if let Op::PushHandler(slot) = &mut self.code[handler] {
+                    *slot = catch_ip;
+                }
+                self.push_scope();
+                if let Some(name) = catch_param {
+                    let slot = self.declare(name, false);
+                    self.code.push(Op::StoreLocal(slot));
+                }
+                // `StoreLocal` peeks; this `Pop` removes the caught value
+                // whether or not it was bound.
+                self.code.push(Op::Pop);
+                for inner in catch_body {
+                    self.statement(inner)?;
+                }
+                self.pop_scope();
+                self.patch(jump_over_catch);
+            }
             // Nested function declarations would need closures.
             Stmt::Function { .. } => {
                 return Err(JsError::Unsupported {
@@ -4595,6 +4840,7 @@ impl Compiler {
                 self.code.push(match operator.as_str() {
                     "-" => Op::Negate,
                     "+" => Op::ToNumber,
+                    "~" => Op::BitNot,
                     _ => Op::Not,
                 });
             }
@@ -4620,7 +4866,13 @@ impl Compiler {
                     "<" => &[Op::Less],
                     "<=" => &[Op::LessEqual],
                     ">" => &[Op::Greater],
-                    _ => &[Op::GreaterEqual],
+                    ">=" => &[Op::GreaterEqual],
+                    "&" => &[Op::BitAnd],
+                    "|" => &[Op::BitOr],
+                    "^" => &[Op::BitXor],
+                    "<<" => &[Op::ShiftLeft],
+                    ">>" => &[Op::ShiftRight],
+                    _ => &[Op::UnsignedShiftRight],
                 };
                 self.code.extend_from_slice(emitted);
             }
@@ -4915,6 +5167,34 @@ impl Compiler {
                     }
                     self.expression(&arguments[0])?;
                     self.code.push(Op::QueueMicrotask);
+                } else if callee == "setTimeout" {
+                    // `setTimeout(fn, delay?)` — a VM-native macrotask, like
+                    // `queueMicrotask`, that the host drains. `delay` defaults
+                    // to 0 (`setTimeout(fn)`); `setInterval`/rAF are separate,
+                    // not-yet-implemented callees that stay unbound.
+                    if arguments.is_empty() || arguments.len() > 2 {
+                        return Err(JsError::OperationArity {
+                            name: callee.clone(),
+                            expected: 2,
+                            got: arguments.len(),
+                        });
+                    }
+                    self.expression(&arguments[0])?;
+                    match arguments.get(1) {
+                        Some(delay) => self.expression(delay)?,
+                        None => self.code.push(Op::Const(Value::Number(0.0))),
+                    }
+                    self.code.push(Op::QueueTimer { repeating: false });
+                } else if callee == "clearTimeout" {
+                    if arguments.len() != 1 {
+                        return Err(JsError::OperationArity {
+                            name: callee.clone(),
+                            expected: 1,
+                            got: arguments.len(),
+                        });
+                    }
+                    self.expression(&arguments[0])?;
+                    self.code.push(Op::ClearTimer);
                 } else {
                     for argument in arguments {
                         self.expression(argument)?;
@@ -5093,6 +5373,136 @@ pub fn compile(source: &str) -> Result<Program, JsError> {
 
 // -- virtual machine -----------------------------------------------------
 
+/// Resolves a top-level function `name` to its index (skipping index 0, the
+/// synthetic top-level function) and checks the argument count against its
+/// arity. Shared by [`Vm::call`] and [`Session::call`], which resolve calls
+/// identically and differ only in whether the `Runtime` they run against is
+/// throwaway or persistent.
+fn resolve_named_function(
+    program: &Program,
+    name: &str,
+    argument_count: usize,
+) -> Result<usize, JsError> {
+    let Some((index, function)) = program
+        .functions
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, function)| function.name == name)
+    else {
+        return Err(JsError::UndefinedVariable {
+            name: name.to_string(),
+        });
+    };
+    if argument_count < function.min_arity || argument_count > function.arity {
+        return Err(JsError::OperationArity {
+            name: name.to_string(),
+            // `arity` (the max) matches how `OperationArity` reports a single
+            // expected count everywhere else, rather than a min/max shape only
+            // this path would need.
+            expected: function.arity,
+            got: argument_count,
+        });
+    }
+    Ok(index)
+}
+
+/// A persistent execution session over a [`Vm`]. Every [`Session::run`] and
+/// [`Session::call`] reuses the same [`Runtime`] — one heap and one set of
+/// globals — so state established by an earlier call is still live for a later
+/// one. `Vm::call`/`Vm::run_with_host` each start a fresh `Runtime` and discard
+/// it, which is correct for one-shot evaluation but cannot model an interface
+/// whose handlers mutate shared state across separate invocations.
+#[derive(Debug)]
+pub struct Session<'vm> {
+    vm: &'vm Vm,
+    runtime: Runtime,
+}
+
+impl Session<'_> {
+    /// Runs `program`'s top level once, installing its globals (and any objects
+    /// they reach) into this session's persistent runtime.
+    pub fn run(&mut self, program: &Program, host: &mut dyn Host) -> Result<Value, JsError> {
+        self.vm.run_in_runtime(program, &mut self.runtime, host)
+    }
+
+    /// Calls a named top-level function, reusing this session's runtime so any
+    /// state a previous [`Session::run`]/[`Session::call`] established is still
+    /// present. Same name resolution and arity rules as [`Vm::call`].
+    pub fn call(
+        &mut self,
+        program: &Program,
+        name: &str,
+        arguments: Vec<Value>,
+        host: &mut dyn Host,
+    ) -> Result<Value, JsError> {
+        let index = resolve_named_function(program, name, arguments.len())?;
+        self.vm
+            .call_in_runtime(program, index, arguments, &mut self.runtime, host)
+    }
+
+    /// Advances this session's virtual clock by `advance_ms` and fires every
+    /// `setTimeout` callback that becomes due, in ascending `(remaining delay,
+    /// registration order)` order, draining the microtasks each may queue.
+    ///
+    /// The host owns time — the VM has no clock, deliberately — so an embedder's
+    /// event loop calls this once per tick with the elapsed delta. A timer a
+    /// callback registers during this drain keeps its full delay and waits for
+    /// a later advance, so `setTimeout(fn, 0)` inside a timer schedules the next
+    /// tick rather than looping this one forever.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error any fired callback produces; timers not yet due,
+    /// and any not yet reached, remain pending.
+    pub fn run_due_timers(
+        &mut self,
+        program: &Program,
+        advance_ms: f64,
+        host: &mut dyn Host,
+    ) -> Result<(), JsError> {
+        for timer in &mut self.runtime.timers {
+            timer.delay -= advance_ms;
+        }
+        // Only timers registered before this drain may fire in it; a callback's
+        // own `setTimeout` (id at or past this boundary) waits for a later call.
+        let boundary = self.runtime.next_timer_id;
+        loop {
+            let next = self
+                .runtime
+                .timers
+                .iter()
+                .enumerate()
+                .filter(|(_, timer)| timer.delay <= 0.0 && timer.id < boundary)
+                .min_by(|(_, a), (_, b)| {
+                    a.delay
+                        .partial_cmp(&b.delay)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then(a.id.cmp(&b.id))
+                });
+            let Some((position, _)) = next else { break };
+            let timer = self.runtime.timers.remove(position);
+            let (index, captured) = match timer.callback {
+                Value::Function(index) => (index, Vec::new()),
+                Value::Closure(handle) => closure_parts(&self.runtime, handle)?,
+                // `Op::QueueTimer` type-checks before queuing; nothing else is
+                // ever stored as a timer callback.
+                _ => continue,
+            };
+            self.vm.run_function_with_upvalues(
+                program,
+                index,
+                Vec::new(),
+                &captured,
+                &mut self.runtime,
+                host,
+            )?;
+            self.vm.drain_microtasks(program, &mut self.runtime, host)?;
+        }
+        Ok(())
+    }
+}
+
 /// Executes compiled bytecode.
 #[derive(Debug)]
 pub struct Vm {
@@ -5166,33 +5576,28 @@ impl Vm {
         arguments: Vec<Value>,
         host: &mut dyn Host,
     ) -> Result<Value, JsError> {
-        let Some((index, function)) = program
-            .functions
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, function)| function.name == name)
-        else {
-            return Err(JsError::UndefinedVariable {
-                name: name.to_string(),
-            });
-        };
-        if arguments.len() < function.min_arity || arguments.len() > function.arity {
-            return Err(JsError::OperationArity {
-                name: name.to_string(),
-                // The lower bound would be more precise for a defaulted
-                // function, but `OperationArity` reports a single expected
-                // count everywhere else it's used (host-operation arity,
-                // which never has defaults) — `arity` (the max) keeps this
-                // one embedder-facing call site consistent with those
-                // rather than growing a min/max shape only this call needs.
-                expected: function.arity,
-                got: arguments.len(),
-            });
-        }
+        let index = resolve_named_function(program, name, arguments.len())?;
         let mut runtime = Runtime::default();
-        let result = self.run_function(program, index, arguments, &mut runtime, host)?;
-        self.drain_microtasks(program, &mut runtime, host)?;
+        self.call_in_runtime(program, index, arguments, &mut runtime, host)
+    }
+
+    /// Runs function `index` (already resolved and arity-checked) against a
+    /// caller-owned [`Runtime`], draining microtasks before returning. Factored
+    /// out of [`Vm::call`] so a persistent [`Session`] can reuse one `Runtime`
+    /// — and therefore one heap and one set of globals — across calls, which a
+    /// fresh-`Runtime`-per-call `Vm::call` cannot. `Vm::call` itself is now a
+    /// thin wrapper that supplies a throwaway `Runtime`, so its behavior is
+    /// unchanged.
+    fn call_in_runtime(
+        &self,
+        program: &Program,
+        index: usize,
+        arguments: Vec<Value>,
+        runtime: &mut Runtime,
+        host: &mut dyn Host,
+    ) -> Result<Value, JsError> {
+        let result = self.run_function(program, index, arguments, runtime, host)?;
+        self.drain_microtasks(program, runtime, host)?;
         Ok(result)
     }
 
@@ -5206,9 +5611,36 @@ impl Vm {
         // One heap for the whole run, so a reference stays meaningful across
         // calls.
         let mut runtime = Runtime::default();
-        let result = self.run_function(program, 0, Vec::new(), &mut runtime, host)?;
-        self.drain_microtasks(program, &mut runtime, host)?;
+        self.run_in_runtime(program, &mut runtime, host)
+    }
+
+    /// Runs `program`'s top level against a caller-owned [`Runtime`], draining
+    /// microtasks. The runtime-owning counterpart of [`Vm::run_with_host`], for
+    /// the same reason [`Vm::call_in_runtime`] exists: a [`Session`] runs the
+    /// top level once to establish globals, then reuses the same `Runtime` for
+    /// later [`Session::call`]s so those globals and the heap survive.
+    fn run_in_runtime(
+        &self,
+        program: &Program,
+        runtime: &mut Runtime,
+        host: &mut dyn Host,
+    ) -> Result<Value, JsError> {
+        let result = self.run_function(program, 0, Vec::new(), runtime, host)?;
+        self.drain_microtasks(program, runtime, host)?;
         Ok(result)
+    }
+
+    /// Opens a persistent [`Session`] over this `Vm`'s limits: unlike
+    /// [`Vm::call`]/[`Vm::run_with_host`], a session keeps one heap and one set
+    /// of globals alive across calls, so state a top-level run establishes is
+    /// still present when a later call reads it — the persistence an
+    /// event-driven interface needs (run the module once, then invoke handlers
+    /// that mutate shared state over separate calls).
+    pub fn session(&self) -> Session<'_> {
+        Session {
+            vm: self,
+            runtime: Runtime::default(),
+        }
     }
 
     /// Runs every queued microtask to completion, including ones a microtask
@@ -5282,6 +5714,25 @@ impl Vm {
         let mut stack: Vec<Value> = Vec::new();
         let mut pointer = 0_usize;
 
+        // How one executed op leaves the loop: advance to the next op, jump
+        // (the op already set `pointer`), or return from the whole function.
+        // Wrapping the dispatch this way lets the loop intercept an `Err` and
+        // route it to a `try` handler instead of unwinding the frame — the op
+        // arms themselves keep raising errors with `?`/`return Err` unchanged.
+        enum Flow {
+            Next,
+            Jumped,
+            Return(Value),
+        }
+
+        // Active `try` handlers for this frame, innermost last. Each entry is
+        // `(catch-block instruction index, operand-stack depth at try entry)`.
+        // A catchable error pops the innermost handler, truncates the stack
+        // back to that depth, pushes the caught value, and jumps to the catch
+        // block. Cross-frame propagation is automatic: an uncaught error leaves
+        // via `Err` and the caller frame checks its own handlers at `Op::Call`.
+        let mut handlers: Vec<(usize, usize)> = Vec::new();
+
         while pointer < function.code.len() {
             runtime.steps += 1;
             if runtime.steps > self.step_limit {
@@ -5289,504 +5740,220 @@ impl Vm {
                     limit: self.step_limit,
                 });
             }
-            match &function.code[pointer] {
-                Op::Const(value) => stack.push(value.clone()),
-                Op::LoadLocal(slot) => {
-                    stack.push(locals.get(*slot).cloned().unwrap_or(Value::Undefined));
-                }
-                Op::StoreLocal(slot) => {
-                    let value = stack.last().cloned().unwrap_or(Value::Undefined);
-                    if *slot >= locals.len() {
-                        locals.resize(slot + 1, Value::Undefined);
+            let flow: Result<Flow, JsError> = (|| -> Result<Flow, JsError> {
+                match &function.code[pointer] {
+                    Op::Const(value) => stack.push(value.clone()),
+                    Op::LoadLocal(slot) => {
+                        stack.push(locals.get(*slot).cloned().unwrap_or(Value::Undefined));
                     }
-                    locals[*slot] = value;
-                }
-                Op::LoadGlobal(slot) => {
-                    stack.push(
-                        runtime
-                            .globals
-                            .get(*slot)
-                            .cloned()
-                            .unwrap_or(Value::Undefined),
-                    );
-                }
-                Op::StoreGlobal(slot) => {
-                    let value = stack.last().cloned().unwrap_or(Value::Undefined);
-                    if *slot >= runtime.globals.len() {
-                        runtime.globals.resize(slot + 1, Value::Undefined);
+                    Op::StoreLocal(slot) => {
+                        let value = stack.last().cloned().unwrap_or(Value::Undefined);
+                        if *slot >= locals.len() {
+                            locals.resize(slot + 1, Value::Undefined);
+                        }
+                        locals[*slot] = value;
                     }
-                    runtime.globals[*slot] = value;
-                }
-                Op::Pop => {
-                    stack.pop();
-                }
-                Op::Add => {
-                    let right = pop(&mut stack);
-                    let left = pop(&mut stack);
-                    // `+` concatenates when either side is a string, which is
-                    // the one arithmetic operator that is not purely numeric.
-                    let result = match (&left, &right) {
-                        (Value::String(_), _) | (_, Value::String(_)) => {
-                            let joined = format!("{left}{right}");
-                            // Charged after building, because the operands are
-                            // already resident and the result is at most their
-                            // sum — there is no oversized intermediate to avoid,
-                            // and the budget is what stops the next doubling.
-                            runtime.bytes = runtime.bytes.saturating_add(joined.len() as u64);
-                            if runtime.bytes > self.byte_limit {
-                                return Err(JsError::ByteLimitExceeded {
-                                    limit: self.byte_limit,
-                                });
+                    Op::LoadGlobal(slot) => {
+                        stack.push(
+                            runtime
+                                .globals
+                                .get(*slot)
+                                .cloned()
+                                .unwrap_or(Value::Undefined),
+                        );
+                    }
+                    Op::StoreGlobal(slot) => {
+                        let value = stack.last().cloned().unwrap_or(Value::Undefined);
+                        if *slot >= runtime.globals.len() {
+                            runtime.globals.resize(slot + 1, Value::Undefined);
+                        }
+                        runtime.globals[*slot] = value;
+                    }
+                    Op::Pop => {
+                        stack.pop();
+                    }
+                    Op::Add => {
+                        let right = pop(&mut stack);
+                        let left = pop(&mut stack);
+                        // `+` concatenates when either side is a string, which is
+                        // the one arithmetic operator that is not purely numeric.
+                        let result = match (&left, &right) {
+                            (Value::String(_), _) | (_, Value::String(_)) => {
+                                let joined = format!("{left}{right}");
+                                // Charged after building, because the operands are
+                                // already resident and the result is at most their
+                                // sum — there is no oversized intermediate to avoid,
+                                // and the budget is what stops the next doubling.
+                                runtime.bytes = runtime.bytes.saturating_add(joined.len() as u64);
+                                if runtime.bytes > self.byte_limit {
+                                    return Err(JsError::ByteLimitExceeded {
+                                        limit: self.byte_limit,
+                                    });
+                                }
+                                Value::String(joined)
                             }
-                            Value::String(joined)
-                        }
-                        _ => Value::Number(to_number(&left) + to_number(&right)),
-                    };
-                    stack.push(result);
-                }
-                Op::HostCall(name, count) => {
-                    let mut arguments = Vec::with_capacity(*count);
-                    for _ in 0..*count {
-                        arguments.push(pop(&mut stack));
-                    }
-                    arguments.reverse();
-
-                    // Resolution goes through the registry the host publishes,
-                    // so the callable set and the auditable set are one table
-                    // and cannot drift apart.
-                    let operation = host
-                        .bindings()
-                        .resolve_global(name)
-                        .map_err(|_| JsError::UnboundOperation { name: name.clone() })?;
-                    if operation.arity != arguments.len() {
-                        return Err(JsError::OperationArity {
-                            name: name.clone(),
-                            expected: operation.arity,
-                            got: arguments.len(),
-                        });
-                    }
-                    let interface = operation.interface.clone();
-                    let value = host
-                        .invoke(&interface, name, &arguments)
-                        .map_err(|message| JsError::HostOperationFailed {
-                            name: name.clone(),
-                            message,
-                        })?;
-                    stack.push(value);
-                }
-                Op::Dup => {
-                    let top = stack.last().cloned().unwrap_or(Value::Undefined);
-                    stack.push(top);
-                }
-                Op::Dup2 => {
-                    let len = stack.len();
-                    // A well-formed program (the only kind this compiler
-                    // emits) never reaches this op with fewer than two values
-                    // present; `saturating_sub` keeps a malformed one a
-                    // no-op read of `undefined` rather than a panic.
-                    let base = len.saturating_sub(2);
-                    let a = stack.get(base).cloned().unwrap_or(Value::Undefined);
-                    let b = stack.get(base + 1).cloned().unwrap_or(Value::Undefined);
-                    stack.push(a);
-                    stack.push(b);
-                }
-                Op::NewObject => {
-                    // Charged like any other produced data. Objects were named
-                    // as a future amplification path when the byte budget was
-                    // added; this is that path, so it is charged from the start
-                    // rather than after someone finds the loop that exploits it.
-                    runtime.bytes = runtime.bytes.saturating_add(OBJECT_OVERHEAD_BYTES);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
-                    }
-                    // A safepoint. Collecting here is safe because every live
-                    // value is reachable: the frames above published theirs
-                    // into `runtime.outer`, and this frame's are right here.
-                    if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
-                        collect_now(runtime, &stack, &locals);
-                    }
-                    let reference =
-                        runtime
-                            .heap
-                            .allocate(ObjectData::default())
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    stack.push(Value::Object(reference));
-                }
-                Op::NewArray(count) => {
-                    // Charged like an object plus one property per element, so
-                    // a large literal cannot allocate unbilled.
-                    let charge = OBJECT_OVERHEAD_BYTES
-                        .saturating_add((*count as u64).saturating_mul(ELEMENT_OVERHEAD_BYTES));
-                    runtime.bytes = runtime.bytes.saturating_add(charge);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
-                    }
-                    if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
-                        collect_now(runtime, &stack, &locals);
-                    }
-                    // Elements are on the stack with element 0 deepest; take
-                    // them in order. Same hazard `Op::Dup2` documents: a
-                    // well-formed program (the only kind this compiler
-                    // emits) always pushed exactly `count` elements right
-                    // before this op, so `stack.len() >= *count` always
-                    // holds in practice — but `saturating_sub` costs nothing
-                    // and keeps a malformed program a degraded read rather
-                    // than a `panic = "abort"` release build taking the
-                    // whole embedding process down with it.
-                    let start = stack.len().saturating_sub(*count);
-                    let elements: Vec<Value> = stack.split_off(start);
-                    let mut data = ObjectData::default();
-                    for (index, element) in elements.into_iter().enumerate() {
-                        data.set(index.to_string(), element);
-                    }
-                    data.set("length".to_owned(), Value::Number(*count as f64));
-                    let reference =
-                        runtime
-                            .heap
-                            .allocate(data)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    stack.push(Value::Array(reference));
-                }
-                Op::ArrayPush => {
-                    let value = pop(&mut stack);
-                    let array = pop(&mut stack);
-                    let Value::Array(handle) = array else {
-                        return Err(JsError::TypeError {
-                            message: format!("cannot append to {array}"),
-                        });
-                    };
-                    let object =
-                        runtime
-                            .heap
-                            .get_mut(handle)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    let length = object.get("length").map(to_number).unwrap_or(0.0).max(0.0) as u64;
-                    // Charged like one slot of `Op::NewArray`'s literal
-                    // form, so building `[a, ...b, c]` up incrementally
-                    // does not become a cheaper way to add new literal
-                    // elements than writing them in a spread-free literal.
-                    let mut charged =
-                        object.set(length.to_string(), value) as u64 + ELEMENT_OVERHEAD_BYTES;
-                    #[allow(clippy::cast_precision_loss)]
-                    let new_length = Value::Number((length + 1) as f64);
-                    charged += object.set("length".to_owned(), new_length) as u64;
-                    runtime.bytes = runtime.bytes.saturating_add(charged);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
-                    }
-                    stack.push(Value::Array(handle));
-                }
-                Op::ArraySpreadPush => {
-                    let source = pop(&mut stack);
-                    let array = pop(&mut stack);
-                    let Value::Array(handle) = array else {
-                        return Err(JsError::TypeError {
-                            message: format!("cannot append to {array}"),
-                        });
-                    };
-                    let elements = match source {
-                        Value::Array(source_handle) => array_elements(runtime, source_handle)?,
-                        Value::Set(source_handle) => runtime
-                            .heap
-                            .get(source_handle)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?
-                            .entries
-                            .iter()
-                            .map(|(_, value)| value.clone())
-                            .collect(),
-                        other => {
-                            return Err(JsError::TypeError {
-                                message: format!("cannot spread {other} into an array"),
-                            });
-                        }
-                    };
-                    let object =
-                        runtime
-                            .heap
-                            .get_mut(handle)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    let mut length =
-                        object.get("length").map(to_number).unwrap_or(0.0).max(0.0) as u64;
-                    // Each copied element is only charged its own key-length
-                    // cost, the same as `Op::SpreadInto` (object spread) —
-                    // not the flatter `Op::ArrayPush`/`Op::NewArray` literal
-                    // charge, since a spread element is not new data: the
-                    // source it came from was already charged in full when
-                    // it was built.
-                    let mut charged = 0u64;
-                    for element in elements {
-                        charged += object.set(length.to_string(), element) as u64;
-                        length += 1;
-                    }
-                    #[allow(clippy::cast_precision_loss)]
-                    let new_length = Value::Number(length as f64);
-                    charged += object.set("length".to_owned(), new_length) as u64;
-                    runtime.bytes = runtime.bytes.saturating_add(charged);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
-                    }
-                    stack.push(Value::Array(handle));
-                }
-                Op::GetProperty => {
-                    let key = pop(&mut stack);
-                    let object = pop(&mut stack);
-                    // A string has no heap object to look a stored property
-                    // up in, but `.length` (and, in real JS, an unknown
-                    // property reading `undefined` rather than refusing) are
-                    // still real string behaviour. A string *method*
-                    // (`.indexOf`, `.slice`, ...) is resolved separately, by
-                    // `Op::CallMethod`, not through here — so an unrecognised
-                    // key here (including a known method's own bare name,
-                    // never called) reads `undefined`, matching every other
-                    // "absence is ordinary" property read in this VM.
-                    if let Value::String(text) = &object {
-                        let value = if property_key(&key) == "length" {
-                            Value::Number(text.chars().count() as f64)
-                        } else {
-                            Value::Undefined
+                            _ => Value::Number(to_number(&left) + to_number(&right)),
                         };
+                        stack.push(result);
+                    }
+                    Op::HostCall(name, count) => {
+                        let mut arguments = Vec::with_capacity(*count);
+                        for _ in 0..*count {
+                            arguments.push(pop(&mut stack));
+                        }
+                        arguments.reverse();
+
+                        // Resolution goes through the registry the host publishes,
+                        // so the callable set and the auditable set are one table
+                        // and cannot drift apart.
+                        let operation = host
+                            .bindings()
+                            .resolve_global(name)
+                            .map_err(|_| JsError::UnboundOperation { name: name.clone() })?;
+                        if operation.arity != arguments.len() {
+                            return Err(JsError::OperationArity {
+                                name: name.clone(),
+                                expected: operation.arity,
+                                got: arguments.len(),
+                            });
+                        }
+                        let interface = operation.interface.clone();
+                        let value =
+                            host.invoke(&interface, name, &arguments)
+                                .map_err(|message| JsError::HostOperationFailed {
+                                    name: name.clone(),
+                                    message,
+                                })?;
                         stack.push(value);
-                        pointer += 1;
-                        continue;
                     }
-                    let (Value::Object(handle) | Value::Array(handle)) = object else {
-                        return Err(JsError::TypeError {
-                            message: format!("cannot access a property of {object}"),
-                        });
-                    };
-                    // A missing property reads `undefined`. This is the one
-                    // lookup in this workspace that is not a typed refusal, and
-                    // it is specified: absence is an ordinary result here, not
-                    // a gap in the implementation.
-                    let object = runtime
-                        .heap
-                        .get(handle)
-                        .map_err(|error| JsError::TypeError {
-                            message: error.to_string(),
-                        })?;
-                    let value = object
-                        .get(&property_key(&key))
-                        .cloned()
-                        .unwrap_or(Value::Undefined);
-                    stack.push(value);
-                }
-                Op::SetProperty => {
-                    let value = pop(&mut stack);
-                    let key = pop(&mut stack);
-                    let object = pop(&mut stack);
-                    let is_array = matches!(object, Value::Array(_));
-                    let (Value::Object(handle) | Value::Array(handle)) = object else {
-                        return Err(JsError::TypeError {
-                            message: format!("cannot access a property of {object}"),
-                        });
-                    };
-                    let stored_key = property_key(&key);
-                    // Writing `arr[i]` at or past the end grows `length`, which
-                    // is the array behaviour a plain object does not have.
-                    let grow_length = if is_array {
-                        array_index(&stored_key).map(|index| u64::from(index) + 1)
-                    } else {
-                        None
-                    };
-                    let object =
-                        runtime
-                            .heap
-                            .get_mut(handle)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    let mut charged = object.set(stored_key, value.clone());
-                    if let Some(new_length) = grow_length {
-                        let current = object.get("length").map(to_number).unwrap_or(0.0);
-                        #[allow(clippy::cast_precision_loss)]
-                        if (new_length as f64) > current {
-                            charged +=
-                                object.set("length".to_owned(), Value::Number(new_length as f64));
-                        }
+                    Op::Dup => {
+                        let top = stack.last().cloned().unwrap_or(Value::Undefined);
+                        stack.push(top);
                     }
-                    runtime.bytes = runtime.bytes.saturating_add(charged as u64);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
+                    Op::Dup2 => {
+                        let len = stack.len();
+                        // A well-formed program (the only kind this compiler
+                        // emits) never reaches this op with fewer than two values
+                        // present; `saturating_sub` keeps a malformed one a
+                        // no-op read of `undefined` rather than a panic.
+                        let base = len.saturating_sub(2);
+                        let a = stack.get(base).cloned().unwrap_or(Value::Undefined);
+                        let b = stack.get(base + 1).cloned().unwrap_or(Value::Undefined);
+                        stack.push(a);
+                        stack.push(b);
                     }
-                    stack.push(value);
-                }
-                Op::DeleteProperty => {
-                    let key = pop(&mut stack);
-                    let object = pop(&mut stack);
-                    let (Value::Object(handle) | Value::Array(handle)) = object else {
-                        return Err(JsError::TypeError {
-                            message: format!("cannot delete a property of {object}"),
-                        });
-                    };
-                    let object =
-                        runtime
-                            .heap
-                            .get_mut(handle)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    object.remove(&property_key(&key));
-                    stack.push(Value::Boolean(true));
-                }
-                Op::TypeOf => {
-                    let value = pop(&mut stack);
-                    let kind = match value {
-                        Value::Undefined => "undefined",
-                        // Real JS's own long-standing quirk: `typeof null`
-                        // is `"object"`, not `"null"` or `"undefined"`.
-                        Value::Null => "object",
-                        Value::Boolean(_) => "boolean",
-                        Value::Number(_) => "number",
-                        Value::String(_) => "string",
-                        Value::Function(_) | Value::Closure(_) => "function",
-                        Value::Object(_)
-                        | Value::Array(_)
-                        | Value::Regex(_)
-                        | Value::Set(_)
-                        | Value::Map(_)
-                        | Value::Date
-                        | Value::ResizeObserver => "object",
-                    };
-                    stack.push(Value::String(kind.to_string()));
-                }
-                Op::SpreadInto => {
-                    let source = pop(&mut stack);
-                    let target = pop(&mut stack);
-                    // Matched on a reference, not moved, so `target` is
-                    // still whole afterward to push back below.
-                    let handle = match &target {
-                        Value::Object(handle) | Value::Array(handle) => *handle,
-                        _ => {
-                            return Err(JsError::TypeError {
-                                message: format!("cannot spread into {target}"),
+                    Op::NewObject => {
+                        // Charged like any other produced data. Objects were named
+                        // as a future amplification path when the byte budget was
+                        // added; this is that path, so it is charged from the start
+                        // rather than after someone finds the loop that exploits it.
+                        runtime.bytes = runtime.bytes.saturating_add(OBJECT_OVERHEAD_BYTES);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
                             });
                         }
-                    };
-                    // Real JS spreads own enumerable properties of an
-                    // object/array and treats null/undefined as spreading
-                    // nothing at all (`{...null}` is `{}`); anything else
-                    // refuses rather than silently spreading nothing, so a
-                    // real mistake (spreading a number, a function) is
-                    // never mistaken for a legitimate no-op.
-                    // A known, narrow divergence from real JS: an array's
-                    // "length" is an ordinary entry in this engine's object
-                    // model (no non-enumerable distinction exists), so
-                    // spreading an array here also copies "length" onto the
-                    // result, where real JS's non-enumerable length would
-                    // not. Only reachable by spreading an array as an
-                    // object source (`{...arr}`), which nothing in Nova
-                    // does — flagged here rather than silently shipped.
-                    let source_entries: Vec<(String, Value)> = match &source {
-                        Value::Undefined | Value::Null => Vec::new(),
-                        Value::Object(source_handle) | Value::Array(source_handle) => runtime
-                            .heap
-                            .get(*source_handle)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?
-                            .entries
-                            .clone(),
-                        other => {
-                            return Err(JsError::TypeError {
-                                message: format!("cannot spread {other}"),
-                            });
+                        // A safepoint. Collecting here is safe because every live
+                        // value is reachable: the frames above published theirs
+                        // into `runtime.outer`, and this frame's are right here.
+                        if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
+                            collect_now(runtime, &stack, &locals);
                         }
-                    };
-                    let object =
-                        runtime
-                            .heap
-                            .get_mut(handle)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    let mut charged = 0u64;
-                    for (key, value) in source_entries {
-                        charged += object.set(key, value) as u64;
-                    }
-                    runtime.bytes = runtime.bytes.saturating_add(charged);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
-                    }
-                    stack.push(target);
-                }
-                Op::ConstructRegex { argc } => {
-                    let split = stack.len().saturating_sub(*argc);
-                    let arguments = stack.split_off(split);
-                    let pattern = match arguments.first() {
-                        Some(Value::String(text)) => text.clone(),
-                        other => {
-                            return Err(JsError::TypeError {
-                                message: format!(
-                                    "new RegExp expects a string pattern, got {}",
-                                    other
-                                        .map_or_else(|| "nothing".to_string(), ToString::to_string)
-                                ),
-                            });
-                        }
-                    };
-                    let flags = match arguments.get(1) {
-                        Some(Value::String(text)) => text.clone(),
-                        Some(other) => {
-                            return Err(JsError::TypeError {
-                                message: format!(
-                                    "new RegExp expects a string flags argument, got {other}"
-                                ),
-                            });
-                        }
-                        None => String::new(),
-                    };
-                    let compiled = regex::compile_pattern(&pattern, &flags).map_err(|error| {
-                        JsError::Unsupported {
-                            feature: format!("the regular expression /{pattern}/{flags}: {error}"),
-                        }
-                    })?;
-                    stack.push(Value::Regex(Rc::new(compiled)));
-                }
-                Op::ConstructSet { argc } => {
-                    let split = stack.len().saturating_sub(*argc);
-                    let arguments = stack.split_off(split);
-                    // Charged and safepointed exactly like `Op::NewObject` —
-                    // a `Set` is the same heap allocation, just a different
-                    // `Value` tag.
-                    runtime.bytes = runtime.bytes.saturating_add(OBJECT_OVERHEAD_BYTES);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
-                    }
-                    if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
-                        collect_now(runtime, &stack, &locals);
-                    }
-                    let mut data = ObjectData::default();
-                    let mut charged = 0u64;
-                    if let Some(seed) = arguments.into_iter().next() {
-                        let elements = match seed {
-                            Value::Array(handle) => array_elements(runtime, handle)?,
-                            Value::Set(handle) => runtime
+                        let reference =
+                            runtime
                                 .heap
-                                .get(handle)
+                                .allocate(ObjectData::default())
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        stack.push(Value::Object(reference));
+                    }
+                    Op::NewArray(count) => {
+                        // Charged like an object plus one property per element, so
+                        // a large literal cannot allocate unbilled.
+                        let charge = OBJECT_OVERHEAD_BYTES
+                            .saturating_add((*count as u64).saturating_mul(ELEMENT_OVERHEAD_BYTES));
+                        runtime.bytes = runtime.bytes.saturating_add(charge);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
+                            collect_now(runtime, &stack, &locals);
+                        }
+                        // Elements are on the stack with element 0 deepest; take
+                        // them in order. Same hazard `Op::Dup2` documents: a
+                        // well-formed program (the only kind this compiler
+                        // emits) always pushed exactly `count` elements right
+                        // before this op, so `stack.len() >= *count` always
+                        // holds in practice — but `saturating_sub` costs nothing
+                        // and keeps a malformed program a degraded read rather
+                        // than a `panic = "abort"` release build taking the
+                        // whole embedding process down with it.
+                        let start = stack.len().saturating_sub(*count);
+                        let elements: Vec<Value> = stack.split_off(start);
+                        let mut data = ObjectData::default();
+                        for (index, element) in elements.into_iter().enumerate() {
+                            data.set(index.to_string(), element);
+                        }
+                        data.set("length".to_owned(), Value::Number(*count as f64));
+                        let reference =
+                            runtime
+                                .heap
+                                .allocate(data)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        stack.push(Value::Array(reference));
+                    }
+                    Op::ArrayPush => {
+                        let value = pop(&mut stack);
+                        let array = pop(&mut stack);
+                        let Value::Array(handle) = array else {
+                            return Err(JsError::TypeError {
+                                message: format!("cannot append to {array}"),
+                            });
+                        };
+                        let object =
+                            runtime
+                                .heap
+                                .get_mut(handle)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        let length =
+                            object.get("length").map(to_number).unwrap_or(0.0).max(0.0) as u64;
+                        // Charged like one slot of `Op::NewArray`'s literal
+                        // form, so building `[a, ...b, c]` up incrementally
+                        // does not become a cheaper way to add new literal
+                        // elements than writing them in a spread-free literal.
+                        let mut charged =
+                            object.set(length.to_string(), value) as u64 + ELEMENT_OVERHEAD_BYTES;
+                        #[allow(clippy::cast_precision_loss)]
+                        let new_length = Value::Number((length + 1) as f64);
+                        charged += object.set("length".to_owned(), new_length) as u64;
+                        runtime.bytes = runtime.bytes.saturating_add(charged);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        stack.push(Value::Array(handle));
+                    }
+                    Op::ArraySpreadPush => {
+                        let source = pop(&mut stack);
+                        let array = pop(&mut stack);
+                        let Value::Array(handle) = array else {
+                            return Err(JsError::TypeError {
+                                message: format!("cannot append to {array}"),
+                            });
+                        };
+                        let elements = match source {
+                            Value::Array(source_handle) => array_elements(runtime, source_handle)?,
+                            Value::Set(source_handle) => runtime
+                                .heap
+                                .get(source_handle)
                                 .map_err(|error| JsError::TypeError {
                                     message: error.to_string(),
                                 })?
@@ -5795,244 +5962,610 @@ impl Vm {
                                 .map(|(_, value)| value.clone())
                                 .collect(),
                             other => {
-                                return Err(JsError::Unsupported {
-                                    feature: format!(
-                                        "`new Set` from anything but an array or another Set \
-                                         (got {other})"
+                                return Err(JsError::TypeError {
+                                    message: format!("cannot spread {other} into an array"),
+                                });
+                            }
+                        };
+                        let object =
+                            runtime
+                                .heap
+                                .get_mut(handle)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        let mut length =
+                            object.get("length").map(to_number).unwrap_or(0.0).max(0.0) as u64;
+                        // Each copied element is only charged its own key-length
+                        // cost, the same as `Op::SpreadInto` (object spread) —
+                        // not the flatter `Op::ArrayPush`/`Op::NewArray` literal
+                        // charge, since a spread element is not new data: the
+                        // source it came from was already charged in full when
+                        // it was built.
+                        let mut charged = 0u64;
+                        for element in elements {
+                            charged += object.set(length.to_string(), element) as u64;
+                            length += 1;
+                        }
+                        #[allow(clippy::cast_precision_loss)]
+                        let new_length = Value::Number(length as f64);
+                        charged += object.set("length".to_owned(), new_length) as u64;
+                        runtime.bytes = runtime.bytes.saturating_add(charged);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        stack.push(Value::Array(handle));
+                    }
+                    Op::GetProperty => {
+                        let key = pop(&mut stack);
+                        let object = pop(&mut stack);
+                        // A string has no heap object to look a stored property
+                        // up in, but `.length` (and, in real JS, an unknown
+                        // property reading `undefined` rather than refusing) are
+                        // still real string behaviour. A string *method*
+                        // (`.indexOf`, `.slice`, ...) is resolved separately, by
+                        // `Op::CallMethod`, not through here — so an unrecognised
+                        // key here (including a known method's own bare name,
+                        // never called) reads `undefined`, matching every other
+                        // "absence is ordinary" property read in this VM.
+                        if let Value::String(text) = &object {
+                            let value = if property_key(&key) == "length" {
+                                Value::Number(text.chars().count() as f64)
+                            } else {
+                                Value::Undefined
+                            };
+                            stack.push(value);
+                            pointer += 1;
+                            return Ok(Flow::Jumped);
+                        }
+                        let (Value::Object(handle) | Value::Array(handle)) = object else {
+                            return Err(JsError::TypeError {
+                                message: format!("cannot access a property of {object}"),
+                            });
+                        };
+                        // A missing property reads `undefined`. This is the one
+                        // lookup in this workspace that is not a typed refusal, and
+                        // it is specified: absence is an ordinary result here, not
+                        // a gap in the implementation.
+                        let object =
+                            runtime
+                                .heap
+                                .get(handle)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        let value = object
+                            .get(&property_key(&key))
+                            .cloned()
+                            .unwrap_or(Value::Undefined);
+                        stack.push(value);
+                    }
+                    Op::SetProperty => {
+                        let value = pop(&mut stack);
+                        let key = pop(&mut stack);
+                        let object = pop(&mut stack);
+                        let is_array = matches!(object, Value::Array(_));
+                        let (Value::Object(handle) | Value::Array(handle)) = object else {
+                            return Err(JsError::TypeError {
+                                message: format!("cannot access a property of {object}"),
+                            });
+                        };
+                        let stored_key = property_key(&key);
+                        // Writing `arr[i]` at or past the end grows `length`, which
+                        // is the array behaviour a plain object does not have.
+                        let grow_length = if is_array {
+                            array_index(&stored_key).map(|index| u64::from(index) + 1)
+                        } else {
+                            None
+                        };
+                        let object =
+                            runtime
+                                .heap
+                                .get_mut(handle)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        let mut charged = object.set(stored_key, value.clone());
+                        if let Some(new_length) = grow_length {
+                            let current = object.get("length").map(to_number).unwrap_or(0.0);
+                            #[allow(clippy::cast_precision_loss)]
+                            if (new_length as f64) > current {
+                                charged += object
+                                    .set("length".to_owned(), Value::Number(new_length as f64));
+                            }
+                        }
+                        runtime.bytes = runtime.bytes.saturating_add(charged as u64);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        stack.push(value);
+                    }
+                    Op::DeleteProperty => {
+                        let key = pop(&mut stack);
+                        let object = pop(&mut stack);
+                        let (Value::Object(handle) | Value::Array(handle)) = object else {
+                            return Err(JsError::TypeError {
+                                message: format!("cannot delete a property of {object}"),
+                            });
+                        };
+                        let object =
+                            runtime
+                                .heap
+                                .get_mut(handle)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        object.remove(&property_key(&key));
+                        stack.push(Value::Boolean(true));
+                    }
+                    Op::TypeOf => {
+                        let value = pop(&mut stack);
+                        let kind = match value {
+                            Value::Undefined => "undefined",
+                            // Real JS's own long-standing quirk: `typeof null`
+                            // is `"object"`, not `"null"` or `"undefined"`.
+                            Value::Null => "object",
+                            Value::Boolean(_) => "boolean",
+                            Value::Number(_) => "number",
+                            Value::String(_) => "string",
+                            Value::Function(_) | Value::Closure(_) => "function",
+                            Value::Object(_)
+                            | Value::Array(_)
+                            | Value::Regex(_)
+                            | Value::Set(_)
+                            | Value::Map(_)
+                            | Value::Date
+                            | Value::ResizeObserver => "object",
+                        };
+                        stack.push(Value::String(kind.to_string()));
+                    }
+                    Op::SpreadInto => {
+                        let source = pop(&mut stack);
+                        let target = pop(&mut stack);
+                        // Matched on a reference, not moved, so `target` is
+                        // still whole afterward to push back below.
+                        let handle = match &target {
+                            Value::Object(handle) | Value::Array(handle) => *handle,
+                            _ => {
+                                return Err(JsError::TypeError {
+                                    message: format!("cannot spread into {target}"),
+                                });
+                            }
+                        };
+                        // Real JS spreads own enumerable properties of an
+                        // object/array and treats null/undefined as spreading
+                        // nothing at all (`{...null}` is `{}`); anything else
+                        // refuses rather than silently spreading nothing, so a
+                        // real mistake (spreading a number, a function) is
+                        // never mistaken for a legitimate no-op.
+                        // A known, narrow divergence from real JS: an array's
+                        // "length" is an ordinary entry in this engine's object
+                        // model (no non-enumerable distinction exists), so
+                        // spreading an array here also copies "length" onto the
+                        // result, where real JS's non-enumerable length would
+                        // not. Only reachable by spreading an array as an
+                        // object source (`{...arr}`), which nothing in Nova
+                        // does — flagged here rather than silently shipped.
+                        let source_entries: Vec<(String, Value)> = match &source {
+                            Value::Undefined | Value::Null => Vec::new(),
+                            Value::Object(source_handle) | Value::Array(source_handle) => runtime
+                                .heap
+                                .get(*source_handle)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?
+                                .entries
+                                .clone(),
+                            other => {
+                                return Err(JsError::TypeError {
+                                    message: format!("cannot spread {other}"),
+                                });
+                            }
+                        };
+                        let object =
+                            runtime
+                                .heap
+                                .get_mut(handle)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        let mut charged = 0u64;
+                        for (key, value) in source_entries {
+                            charged += object.set(key, value) as u64;
+                        }
+                        runtime.bytes = runtime.bytes.saturating_add(charged);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        stack.push(target);
+                    }
+                    Op::ConstructRegex { argc } => {
+                        let split = stack.len().saturating_sub(*argc);
+                        let arguments = stack.split_off(split);
+                        let pattern = match arguments.first() {
+                            Some(Value::String(text)) => text.clone(),
+                            other => {
+                                return Err(JsError::TypeError {
+                                    message: format!(
+                                        "new RegExp expects a string pattern, got {}",
+                                        other.map_or_else(
+                                            || "nothing".to_string(),
+                                            ToString::to_string
+                                        )
                                     ),
                                 });
                             }
                         };
-                        for element in elements {
-                            let key = collection_key(&element)?;
-                            charged += data.set(key, element) as u64;
+                        let flags = match arguments.get(1) {
+                            Some(Value::String(text)) => text.clone(),
+                            Some(other) => {
+                                return Err(JsError::TypeError {
+                                    message: format!(
+                                        "new RegExp expects a string flags argument, got {other}"
+                                    ),
+                                });
+                            }
+                            None => String::new(),
+                        };
+                        let compiled =
+                            regex::compile_pattern(&pattern, &flags).map_err(|error| {
+                                JsError::Unsupported {
+                                    feature: format!(
+                                        "the regular expression /{pattern}/{flags}: {error}"
+                                    ),
+                                }
+                            })?;
+                        stack.push(Value::Regex(Rc::new(compiled)));
+                    }
+                    Op::ConstructSet { argc } => {
+                        let split = stack.len().saturating_sub(*argc);
+                        let arguments = stack.split_off(split);
+                        // Charged and safepointed exactly like `Op::NewObject` —
+                        // a `Set` is the same heap allocation, just a different
+                        // `Value` tag.
+                        runtime.bytes = runtime.bytes.saturating_add(OBJECT_OVERHEAD_BYTES);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
+                            collect_now(runtime, &stack, &locals);
+                        }
+                        let mut data = ObjectData::default();
+                        let mut charged = 0u64;
+                        if let Some(seed) = arguments.into_iter().next() {
+                            let elements = match seed {
+                                Value::Array(handle) => array_elements(runtime, handle)?,
+                                Value::Set(handle) => runtime
+                                    .heap
+                                    .get(handle)
+                                    .map_err(|error| JsError::TypeError {
+                                        message: error.to_string(),
+                                    })?
+                                    .entries
+                                    .iter()
+                                    .map(|(_, value)| value.clone())
+                                    .collect(),
+                                other => {
+                                    return Err(JsError::Unsupported {
+                                        feature: format!(
+                                            "`new Set` from anything but an array or another Set \
+                                         (got {other})"
+                                        ),
+                                    });
+                                }
+                            };
+                            for element in elements {
+                                let key = collection_key(&element)?;
+                                charged += data.set(key, element) as u64;
+                            }
+                        }
+                        runtime.bytes = runtime.bytes.saturating_add(charged);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        let reference =
+                            runtime
+                                .heap
+                                .allocate(data)
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        stack.push(Value::Set(reference));
+                    }
+                    Op::ConstructMap => {
+                        runtime.bytes = runtime.bytes.saturating_add(OBJECT_OVERHEAD_BYTES);
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
+                            collect_now(runtime, &stack, &locals);
+                        }
+                        let reference =
+                            runtime
+                                .heap
+                                .allocate(ObjectData::default())
+                                .map_err(|error| JsError::TypeError {
+                                    message: error.to_string(),
+                                })?;
+                        stack.push(Value::Map(reference));
+                    }
+                    Op::ConstructDate => {
+                        stack.push(Value::Date);
+                    }
+                    Op::ConstructResizeObserver => {
+                        let callback = pop(&mut stack);
+                        if !matches!(callback, Value::Function(_) | Value::Closure(_)) {
+                            return Err(JsError::TypeError {
+                                message: format!(
+                                    "new ResizeObserver expects a function, got {callback}"
+                                ),
+                            });
+                        }
+                        stack.push(Value::ResizeObserver);
+                    }
+                    Op::Sub => binary_number(&mut stack, |a, b| a - b),
+                    Op::Mul => binary_number(&mut stack, |a, b| a * b),
+                    Op::Div => binary_number(&mut stack, |a, b| a / b),
+                    Op::Rem => binary_number(&mut stack, |a, b| a % b),
+                    Op::Negate => {
+                        let value = pop(&mut stack);
+                        stack.push(Value::Number(-to_number(&value)));
+                    }
+                    Op::ToNumber => {
+                        let value = pop(&mut stack);
+                        stack.push(Value::Number(to_number(&value)));
+                    }
+                    Op::Not => {
+                        let value = pop(&mut stack);
+                        stack.push(Value::Boolean(!value.truthy()));
+                    }
+                    Op::BitAnd => binary_int32(&mut stack, |a, b| a & b),
+                    Op::BitOr => binary_int32(&mut stack, |a, b| a | b),
+                    Op::BitXor => binary_int32(&mut stack, |a, b| a ^ b),
+                    Op::BitNot => {
+                        let value = pop(&mut stack);
+                        stack.push(Value::Number(f64::from(!to_int32(to_number(&value)))));
+                    }
+                    Op::ShiftLeft => shift_int32(&mut stack, i32::wrapping_shl),
+                    Op::ShiftRight => shift_int32(&mut stack, i32::wrapping_shr),
+                    Op::UnsignedShiftRight => {
+                        let right = pop(&mut stack);
+                        let left = pop(&mut stack);
+                        let count = to_uint32(to_number(&right)) & 31;
+                        let result = to_uint32(to_number(&left)).wrapping_shr(count);
+                        stack.push(Value::Number(f64::from(result)));
+                    }
+                    Op::Equal => {
+                        let right = pop(&mut stack);
+                        let left = pop(&mut stack);
+                        stack.push(Value::Boolean(loose_equal(&left, &right)));
+                    }
+                    Op::StrictEqual => {
+                        let right = pop(&mut stack);
+                        let left = pop(&mut stack);
+                        stack.push(Value::Boolean(strict_equal(&left, &right)));
+                    }
+                    Op::Less => compare(&mut stack, |ordering| ordering < 0),
+                    Op::LessEqual => compare(&mut stack, |ordering| ordering <= 0),
+                    Op::Greater => compare(&mut stack, |ordering| ordering > 0),
+                    Op::GreaterEqual => compare(&mut stack, |ordering| ordering >= 0),
+                    Op::Jump(target) => {
+                        pointer = *target;
+                        return Ok(Flow::Jumped);
+                    }
+                    Op::JumpIfFalse(target) => {
+                        let value = pop(&mut stack);
+                        if !value.truthy() {
+                            pointer = *target;
+                            return Ok(Flow::Jumped);
                         }
                     }
-                    runtime.bytes = runtime.bytes.saturating_add(charged);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
+                    Op::JumpIfFalsePeek(target) => {
+                        if !stack.last().is_some_and(Value::truthy) {
+                            pointer = *target;
+                            return Ok(Flow::Jumped);
+                        }
                     }
-                    let reference =
-                        runtime
-                            .heap
-                            .allocate(data)
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    stack.push(Value::Set(reference));
-                }
-                Op::ConstructMap => {
-                    runtime.bytes = runtime.bytes.saturating_add(OBJECT_OVERHEAD_BYTES);
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
-                        });
+                    Op::JumpIfTruePeek(target) => {
+                        if stack.last().is_some_and(Value::truthy) {
+                            pointer = *target;
+                            return Ok(Flow::Jumped);
+                        }
                     }
-                    if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
-                        collect_now(runtime, &stack, &locals);
+                    Op::JumpIfNullishPeek(target) => {
+                        if stack
+                            .last()
+                            .is_some_and(|value| matches!(value, Value::Null | Value::Undefined))
+                        {
+                            // `null?.x` and `undefined?.x` both evaluate to
+                            // `undefined`, not the original nullish value —
+                            // unlike `JumpIfFalsePeek`/`JumpIfTruePeek`, which
+                            // leave the operand itself for `&&`/`||`.
+                            pop(&mut stack);
+                            stack.push(Value::Undefined);
+                            pointer = *target;
+                            return Ok(Flow::Jumped);
+                        }
                     }
-                    let reference =
-                        runtime
-                            .heap
-                            .allocate(ObjectData::default())
-                            .map_err(|error| JsError::TypeError {
-                                message: error.to_string(),
-                            })?;
-                    stack.push(Value::Map(reference));
-                }
-                Op::ConstructDate => {
-                    stack.push(Value::Date);
-                }
-                Op::ConstructResizeObserver => {
-                    let callback = pop(&mut stack);
-                    if !matches!(callback, Value::Function(_) | Value::Closure(_)) {
-                        return Err(JsError::TypeError {
-                            message: format!(
-                                "new ResizeObserver expects a function, got {callback}"
-                            ),
-                        });
+                    Op::JumpIfNotNullishPeek(target) => {
+                        if !stack
+                            .last()
+                            .is_some_and(|value| matches!(value, Value::Null | Value::Undefined))
+                        {
+                            // Present (not nullish): `??`'s left operand
+                            // decided the result, so leave it — unlike
+                            // `JumpIfNullishPeek`, no replacement, since `5 ??
+                            // x` must read `5`, not `undefined`.
+                            pointer = *target;
+                            return Ok(Flow::Jumped);
+                        }
                     }
-                    stack.push(Value::ResizeObserver);
-                }
-                Op::Sub => binary_number(&mut stack, |a, b| a - b),
-                Op::Mul => binary_number(&mut stack, |a, b| a * b),
-                Op::Div => binary_number(&mut stack, |a, b| a / b),
-                Op::Rem => binary_number(&mut stack, |a, b| a % b),
-                Op::Negate => {
-                    let value = pop(&mut stack);
-                    stack.push(Value::Number(-to_number(&value)));
-                }
-                Op::ToNumber => {
-                    let value = pop(&mut stack);
-                    stack.push(Value::Number(to_number(&value)));
-                }
-                Op::Not => {
-                    let value = pop(&mut stack);
-                    stack.push(Value::Boolean(!value.truthy()));
-                }
-                Op::Equal => {
-                    let right = pop(&mut stack);
-                    let left = pop(&mut stack);
-                    stack.push(Value::Boolean(loose_equal(&left, &right)));
-                }
-                Op::StrictEqual => {
-                    let right = pop(&mut stack);
-                    let left = pop(&mut stack);
-                    stack.push(Value::Boolean(strict_equal(&left, &right)));
-                }
-                Op::Less => compare(&mut stack, |ordering| ordering < 0),
-                Op::LessEqual => compare(&mut stack, |ordering| ordering <= 0),
-                Op::Greater => compare(&mut stack, |ordering| ordering > 0),
-                Op::GreaterEqual => compare(&mut stack, |ordering| ordering >= 0),
-                Op::Jump(target) => {
-                    pointer = *target;
-                    continue;
-                }
-                Op::JumpIfFalse(target) => {
-                    let value = pop(&mut stack);
-                    if !value.truthy() {
-                        pointer = *target;
-                        continue;
+                    Op::Call { index, argc } => {
+                        let split = stack.len().saturating_sub(*argc);
+                        let arguments = stack.split_off(split);
+                        let result = {
+                            // Publish this frame's live values before recursing, so
+                            // a collection inside the call can see them, and drop
+                            // them again afterwards.
+                            let restore = runtime.outer.len();
+                            runtime.outer.extend(stack.iter().cloned());
+                            runtime.outer.extend(locals.iter().cloned());
+                            let outcome =
+                                self.run_function(program, *index, arguments, runtime, host);
+                            runtime.outer.truncate(restore);
+                            outcome
+                        }?;
+                        stack.push(result);
                     }
-                }
-                Op::JumpIfFalsePeek(target) => {
-                    if !stack.last().is_some_and(Value::truthy) {
-                        pointer = *target;
-                        continue;
+                    Op::CallValue { argc } => {
+                        let split = stack.len().saturating_sub(*argc);
+                        let arguments = stack.split_off(split);
+                        let callee = pop(&mut stack);
+                        let result = self.call_function_value(
+                            program, callee, arguments, &stack, &locals, runtime, host,
+                        )?;
+                        stack.push(result);
                     }
-                }
-                Op::JumpIfTruePeek(target) => {
-                    if stack.last().is_some_and(Value::truthy) {
-                        pointer = *target;
-                        continue;
+                    Op::MakeClosure { index, upvalues } => {
+                        runtime.bytes =
+                            runtime
+                                .bytes
+                                .saturating_add(OBJECT_OVERHEAD_BYTES.saturating_add(
+                                    (*upvalues as u64).saturating_mul(ELEMENT_OVERHEAD_BYTES),
+                                ));
+                        if runtime.bytes > self.byte_limit {
+                            return Err(JsError::ByteLimitExceeded {
+                                limit: self.byte_limit,
+                            });
+                        }
+                        // Same hazard as `Op::NewArray` just above, same fix:
+                        // `saturating_sub` rather than a subtraction that could
+                        // underflow if a malformed program ever desynced the
+                        // captured-upvalue count from what's actually on the
+                        // stack.
+                        let start = stack.len().saturating_sub(*upvalues);
+                        let captured = stack.split_off(start);
+                        if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
+                            collect_now(runtime, &stack, &locals);
+                        }
+                        let handle = make_closure(runtime, *index, &captured)?;
+                        stack.push(Value::Closure(handle));
                     }
-                }
-                Op::JumpIfNullishPeek(target) => {
-                    if stack
-                        .last()
-                        .is_some_and(|value| matches!(value, Value::Null | Value::Undefined))
-                    {
-                        // `null?.x` and `undefined?.x` both evaluate to
-                        // `undefined`, not the original nullish value —
-                        // unlike `JumpIfFalsePeek`/`JumpIfTruePeek`, which
-                        // leave the operand itself for `&&`/`||`.
-                        pop(&mut stack);
+                    Op::LoadUpvalue(slot) => {
+                        stack.push(upvalues.get(*slot).cloned().unwrap_or(Value::Undefined));
+                    }
+                    Op::QueueMicrotask => {
+                        let task = pop(&mut stack);
+                        if !matches!(task, Value::Function(_) | Value::Closure(_)) {
+                            return Err(JsError::TypeError {
+                                message: format!("queueMicrotask expects a function, got {task}"),
+                            });
+                        }
+                        runtime.microtasks.push(task);
                         stack.push(Value::Undefined);
-                        pointer = *target;
-                        continue;
                     }
-                }
-                Op::JumpIfNotNullishPeek(target) => {
-                    if !stack
-                        .last()
-                        .is_some_and(|value| matches!(value, Value::Null | Value::Undefined))
-                    {
-                        // Present (not nullish): `??`'s left operand
-                        // decided the result, so leave it — unlike
-                        // `JumpIfNullishPeek`, no replacement, since `5 ??
-                        // x` must read `5`, not `undefined`.
-                        pointer = *target;
-                        continue;
-                    }
-                }
-                Op::Call { index, argc } => {
-                    let split = stack.len().saturating_sub(*argc);
-                    let arguments = stack.split_off(split);
-                    let result = {
-                        // Publish this frame's live values before recursing, so
-                        // a collection inside the call can see them, and drop
-                        // them again afterwards.
-                        let restore = runtime.outer.len();
-                        runtime.outer.extend(stack.iter().cloned());
-                        runtime.outer.extend(locals.iter().cloned());
-                        let outcome = self.run_function(program, *index, arguments, runtime, host);
-                        runtime.outer.truncate(restore);
-                        outcome
-                    }?;
-                    stack.push(result);
-                }
-                Op::CallValue { argc } => {
-                    let split = stack.len().saturating_sub(*argc);
-                    let arguments = stack.split_off(split);
-                    let callee = pop(&mut stack);
-                    let result = self.call_function_value(
-                        program, callee, arguments, &stack, &locals, runtime, host,
-                    )?;
-                    stack.push(result);
-                }
-                Op::MakeClosure { index, upvalues } => {
-                    runtime.bytes =
-                        runtime
-                            .bytes
-                            .saturating_add(OBJECT_OVERHEAD_BYTES.saturating_add(
-                                (*upvalues as u64).saturating_mul(ELEMENT_OVERHEAD_BYTES),
-                            ));
-                    if runtime.bytes > self.byte_limit {
-                        return Err(JsError::ByteLimitExceeded {
-                            limit: self.byte_limit,
+                    Op::QueueTimer { repeating } => {
+                        let delay = to_number(&pop(&mut stack));
+                        let callback = pop(&mut stack);
+                        if !matches!(callback, Value::Function(_) | Value::Closure(_)) {
+                            let api = if *repeating { "setInterval" } else { "setTimeout" };
+                            return Err(JsError::TypeError {
+                                message: format!("{api} expects a function, got {callback}"),
+                            });
+                        }
+                        // A NaN or negative delay clamps to 0, as browsers do.
+                        let delay = if delay.is_nan() || delay < 0.0 {
+                            0.0
+                        } else {
+                            delay
+                        };
+                        let interval = repeating.then_some(delay);
+                        let id = runtime.next_timer_id;
+                        runtime.next_timer_id += 1;
+                        runtime.timers.push(Timer {
+                            id,
+                            callback,
+                            delay,
+                            interval,
                         });
+                        stack.push(Value::Number(id as f64));
                     }
-                    // Same hazard as `Op::NewArray` just above, same fix:
-                    // `saturating_sub` rather than a subtraction that could
-                    // underflow if a malformed program ever desynced the
-                    // captured-upvalue count from what's actually on the
-                    // stack.
-                    let start = stack.len().saturating_sub(*upvalues);
-                    let captured = stack.split_off(start);
-                    if runtime.heap.occupied_slots() >= COLLECT_AFTER_ALLOCATIONS {
-                        collect_now(runtime, &stack, &locals);
+                    Op::ClearTimer => {
+                        let handle = to_number(&pop(&mut stack));
+                        // A handle is a non-negative integer id; any other value
+                        // (NaN, negative, fractional) matches no timer, a no-op.
+                        if handle >= 0.0 && handle.fract() == 0.0 {
+                            let id = handle as u64;
+                            runtime.timers.retain(|timer| timer.id != id);
+                        }
+                        stack.push(Value::Undefined);
                     }
-                    let handle = make_closure(runtime, *index, &captured)?;
-                    stack.push(Value::Closure(handle));
-                }
-                Op::LoadUpvalue(slot) => {
-                    stack.push(upvalues.get(*slot).cloned().unwrap_or(Value::Undefined));
-                }
-                Op::QueueMicrotask => {
-                    let task = pop(&mut stack);
-                    if !matches!(task, Value::Function(_) | Value::Closure(_)) {
-                        return Err(JsError::TypeError {
-                            message: format!("queueMicrotask expects a function, got {task}"),
-                        });
+                    Op::CallMethod { name, argc } => {
+                        let split = stack.len().saturating_sub(*argc);
+                        let arguments = stack.split_off(split);
+                        let receiver = pop(&mut stack);
+                        let result = self.dispatch_method_call(
+                            program, receiver, name, arguments, &stack, &locals, runtime, host,
+                        )?;
+                        stack.push(result);
                     }
-                    runtime.microtasks.push(task);
-                    stack.push(Value::Undefined);
-                }
-                Op::CallMethod { name, argc } => {
-                    let split = stack.len().saturating_sub(*argc);
-                    let arguments = stack.split_off(split);
-                    let receiver = pop(&mut stack);
-                    let result = self.dispatch_method_call(
-                        program, receiver, name, arguments, &stack, &locals, runtime, host,
-                    )?;
-                    stack.push(result);
-                }
-                Op::CallMethodSpread { name } => {
-                    let args_array = pop(&mut stack);
-                    let receiver = pop(&mut stack);
-                    // Always a `Value::Array`: the compiler only ever emits
-                    // this op right after the `Op::NewArray(0)` +
-                    // `Op::ArrayPush`/`Op::ArraySpreadPush` sequence that
-                    // builds one — see `Expr::MethodCall`'s handling.
-                    let Value::Array(handle) = args_array else {
-                        return Err(JsError::TypeError {
-                            message: format!(
-                                "malformed spread call: expected an array of gathered \
+                    Op::CallMethodSpread { name } => {
+                        let args_array = pop(&mut stack);
+                        let receiver = pop(&mut stack);
+                        // Always a `Value::Array`: the compiler only ever emits
+                        // this op right after the `Op::NewArray(0)` +
+                        // `Op::ArrayPush`/`Op::ArraySpreadPush` sequence that
+                        // builds one — see `Expr::MethodCall`'s handling.
+                        let Value::Array(handle) = args_array else {
+                            return Err(JsError::TypeError {
+                                message: format!(
+                                    "malformed spread call: expected an array of gathered \
                                  arguments, got {args_array}"
-                            ),
-                        });
-                    };
-                    let arguments = array_elements(runtime, handle)?;
-                    let result = self.dispatch_method_call(
-                        program, receiver, name, arguments, &stack, &locals, runtime, host,
-                    )?;
-                    stack.push(result);
+                                ),
+                            });
+                        };
+                        let arguments = array_elements(runtime, handle)?;
+                        let result = self.dispatch_method_call(
+                            program, receiver, name, arguments, &stack, &locals, runtime, host,
+                        )?;
+                        stack.push(result);
+                    }
+                    Op::PushHandler(catch_ip) => handlers.push((*catch_ip, stack.len())),
+                    Op::PopHandler => {
+                        handlers.pop();
+                    }
+                    Op::Throw => {
+                        let value = pop(&mut stack);
+                        return Err(JsError::Thrown(value));
+                    }
+                    Op::Return => return Ok(Flow::Return(pop(&mut stack))),
                 }
-                Op::Return => return Ok(pop(&mut stack)),
+                Ok(Flow::Next)
+            })();
+            match flow {
+                Ok(Flow::Next) => pointer += 1,
+                Ok(Flow::Jumped) => {}
+                Ok(Flow::Return(value)) => return Ok(value),
+                Err(error) if error.is_catchable() && !handlers.is_empty() => {
+                    let (catch_ip, depth) = handlers.pop().expect("checked non-empty");
+                    stack.truncate(depth);
+                    stack.push(error.into_caught_value());
+                    pointer = catch_ip;
+                }
+                Err(error) => return Err(error),
             }
-            pointer += 1;
         }
         Ok(Value::Undefined)
     }
@@ -6759,6 +7292,45 @@ fn binary_number(stack: &mut Vec<Value>, operation: fn(f64, f64) -> f64) {
     )));
 }
 
+/// ECMAScript ToInt32: coerce to a number, drop the fractional part, reduce
+/// modulo 2^32, and reinterpret the low 32 bits as a signed integer. A
+/// non-finite value (NaN or +/-Infinity) becomes 0.
+fn to_int32(value: f64) -> i32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    value.trunc().rem_euclid(4_294_967_296.0) as u32 as i32
+}
+
+/// ECMAScript ToUint32: as `to_int32`, but the low 32 bits are read unsigned.
+fn to_uint32(value: f64) -> u32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    value.trunc().rem_euclid(4_294_967_296.0) as u32
+}
+
+/// Bitwise `&`/`|`/`^`: both operands through ToInt32, one 32-bit integer
+/// operation, result widened back to a `Number`.
+fn binary_int32(stack: &mut Vec<Value>, operation: fn(i32, i32) -> i32) {
+    let right = pop(stack);
+    let left = pop(stack);
+    let result = operation(to_int32(to_number(&left)), to_int32(to_number(&right)));
+    stack.push(Value::Number(f64::from(result)));
+}
+
+/// Signed shifts `<<`/`>>`: the left operand is ToInt32, the shift count is
+/// the low 5 bits of ToUint32(right) — so a count of 32 or more wraps, per
+/// the spec. `>>>` is handled inline in the VM because its left operand is
+/// ToUint32, not ToInt32.
+fn shift_int32(stack: &mut Vec<Value>, operation: fn(i32, u32) -> i32) {
+    let right = pop(stack);
+    let left = pop(stack);
+    let count = to_uint32(to_number(&right)) & 31;
+    let result = operation(to_int32(to_number(&left)), count);
+    stack.push(Value::Number(f64::from(result)));
+}
+
 fn compare(stack: &mut Vec<Value>, decide: fn(i32) -> bool) {
     let right = pop(stack);
     let left = pop(stack);
@@ -6796,6 +7368,7 @@ fn collect_now(runtime: &mut Runtime, stack: &[Value], locals: &[Value]) {
         .chain(locals)
         .chain(&runtime.globals)
         .chain(&runtime.microtasks)
+        .chain(runtime.timers.iter().map(|timer| &timer.callback))
         .filter_map(|value| match value {
             Value::Object(reference)
             | Value::Array(reference)
@@ -6906,6 +7479,35 @@ struct Runtime {
     /// needs to schedule work after the synchronous script that triggered it
     /// returns, rather than during it.
     microtasks: Vec<Value>,
+    /// Callbacks registered by `setTimeout`, each with the delay it was given.
+    /// Unlike microtasks, these are macrotasks driven by the host, not drained
+    /// automatically: the embedder advances time and calls
+    /// [`Session::run_due_timers`], because only the host knows how much wall
+    /// time has passed — the VM has no clock, deliberately (a clock would make
+    /// execution nondeterministic).
+    timers: Vec<Timer>,
+    /// Monotonic source of `setTimeout` handles. Never reused, so a stale
+    /// `clearTimeout(id)` after a timer has fired is a harmless no-op, and the
+    /// id also orders timers of equal delay by registration (FIFO).
+    next_timer_id: u64,
+}
+
+/// A pending `setTimeout` callback: its handle, the function to run, and the
+/// delay in milliseconds it must wait before it is "due".
+#[derive(Debug)]
+struct Timer {
+    id: u64,
+    callback: Value,
+    delay: f64,
+    /// `Some(ms)` for a `setInterval` timer, which re-arms to that delay each
+    /// time it fires instead of being removed; `None` for a one-shot
+    /// `setTimeout`. Populated at queue time, but the re-arm step in
+    /// `run_due_timers` is not implemented yet (it needs infinite-loop-safe
+    /// re-scheduling for a zero-delay interval), so the field is written but not
+    /// yet read — hence the allow. No `setInterval` callee is wired, so every
+    /// timer is currently one-shot and this stays `None` in practice.
+    #[allow(dead_code)]
+    interval: Option<f64>,
 }
 
 /// How many objects may be allocated before a collection is attempted.
@@ -7484,7 +8086,6 @@ mod tests {
     fn unsupported_features_are_refused_not_partially_evaluated() {
         for (source, label) in [
             ("class A {}", "class"),
-            ("try { } catch (e) { }", "try"),
             ("async function f() {}", "async"),
             ("new Thing();", "new"),
             ("import x from \"y\";", "import"),
@@ -10139,31 +10740,225 @@ mod tests {
     }
 
     #[test]
-    fn an_unsupported_operator_inside_a_jsx_expression_or_interpolation_still_refuses() {
-        // The gap a real bitwise `&` (Nova's `rgba` helper: `(n >> 16) &
-        // 255`) would fall into if eager-lex tolerance were applied
-        // unconditionally instead of only to the whole-file pass: `&`
-        // inside a JSX `{expr}` or a template-literal interpolation is
-        // real code, re-lexed strictly by `parse_embedded_expression`/
-        // `parse_expression_from_source` — it must refuse, not silently
-        // vanish from the token stream.
-        let jsx_expr =
-            compile("function main() { let a = 1; let b = 2; return <div>{a & b}</div>; } main();");
+    fn bitwise_operators_work_in_strict_relex_paths_but_unknown_chars_still_refuse() {
+        // A real bitwise `&` (Nova's `rgba` helper: `(n >> 16) & 255`) is now
+        // a supported operator, so it must lex and parse identically
+        // everywhere — including inside a JSX `{expr}` and a template-literal
+        // interpolation, which `parse_embedded_expression`/
+        // `parse_expression_from_source` re-lex strictly. These used to refuse
+        // a bare `&`; now they accept it as the operator it is.
         assert!(
-            matches!(
-                jsx_expr,
-                Err(JsError::UnexpectedCharacter { character: '&', .. })
-            ),
-            "a bitwise `&` inside a JSX expression must refuse, got {jsx_expr:?}"
+            compile("function main() { let a = 1; let b = 2; return <div>{a & b}</div>; } main();")
+                .is_ok(),
+            "a bitwise `&` inside a JSX expression must now compile"
         );
-        let interpolation =
-            compile("function main() { let a = 1; let b = 2; return `${a & b}`; } main();");
+        assert!(
+            compile("function main() { let a = 1; let b = 2; return `${a & b}`; } main();").is_ok(),
+            "a bitwise `&` inside a template interpolation must now compile"
+        );
+        // The guarantee this test protects still holds for a genuinely unknown
+        // character: `@` is not an operator and must refuse in the strict
+        // re-lex path, never silently vanish from the token stream.
+        let unknown = compile("function main() { let a = 1; return `${a @ 2}`; } main();");
         assert!(
             matches!(
-                interpolation,
-                Err(JsError::UnexpectedCharacter { character: '&', .. })
+                unknown,
+                Err(JsError::UnexpectedCharacter { character: '@', .. })
             ),
-            "a bitwise `&` inside a template interpolation must refuse, got {interpolation:?}"
+            "an unknown `@` inside a template interpolation must refuse, got {unknown:?}"
+        );
+    }
+
+    #[test]
+    fn bitwise_operators_compute_with_int32_semantics() {
+        assert_eq!(eval_in_fn("return 6 & 3;"), Value::Number(2.0));
+        assert_eq!(eval_in_fn("return 5 | 2;"), Value::Number(7.0));
+        assert_eq!(eval_in_fn("return 5 ^ 1;"), Value::Number(4.0));
+        assert_eq!(eval_in_fn("return ~5;"), Value::Number(-6.0));
+        assert_eq!(eval_in_fn("return 1 << 4;"), Value::Number(16.0));
+        assert_eq!(eval_in_fn("return 256 >> 2;"), Value::Number(64.0));
+        // `>>` propagates the sign bit; `>>>` fills with zero over ToUint32.
+        assert_eq!(eval_in_fn("return -8 >> 1;"), Value::Number(-4.0));
+        assert_eq!(eval_in_fn("return -1 >>> 28;"), Value::Number(15.0));
+        // The shift count is masked to its low 5 bits, so 33 acts as 1.
+        assert_eq!(eval_in_fn("return 1 << 33;"), Value::Number(2.0));
+        // ToInt32 wraps at 2^32 and truncates a fractional operand first.
+        assert_eq!(eval_in_fn("return 4294967296 & 1;"), Value::Number(0.0));
+        assert_eq!(eval_in_fn("return 6.9 & 3;"), Value::Number(2.0));
+        // `~~x` is the common truncate-toward-zero idiom.
+        assert_eq!(eval_in_fn("return ~~3.7;"), Value::Number(3.0));
+        // Precedence: shifts bind tighter than `&`, which binds tighter than
+        // `|`, so this is `1 | ((2 << 1) & 6)` = `1 | (4 & 6)` = `1 | 4`.
+        assert_eq!(eval_in_fn("return 1 | 2 << 1 & 6;"), Value::Number(5.0));
+        // Nova's real rgba-helper shape, `(hex >> 16) & 255`, over 0xABCDEF.
+        assert_eq!(
+            eval_in_fn("return (11259375 >> 16) & 255;"),
+            Value::Number(171.0)
+        );
+    }
+
+    #[test]
+    fn try_catch_catches_throws_and_runtime_errors() {
+        // Explicit throw, bound to the catch parameter.
+        assert_eq!(
+            eval_in_fn("try { throw 5; } catch (e) { return e; } return 0;"),
+            Value::Number(5.0)
+        );
+        // A catch clause with no binding.
+        assert_eq!(
+            eval_in_fn("try { throw 1; } catch { return 2; } return 0;"),
+            Value::Number(2.0)
+        );
+        // Normal completion of the body skips the catch block entirely.
+        assert_eq!(
+            eval_in_fn("let r = 0; try { r = 1; } catch { r = 9; } return r;"),
+            Value::Number(1.0)
+        );
+        // A genuine runtime error — a member read on `null` — is catchable,
+        // which is what the real Nova `try { navigator... } catch {}` uses need.
+        assert_eq!(
+            eval_in_fn("try { let n = null; return n.x; } catch { return 9; }"),
+            Value::Number(9.0)
+        );
+        // A `return` inside the try leaves the function past its handler.
+        assert_eq!(
+            eval_in_fn("try { return 10; } catch { return 20; }"),
+            Value::Number(10.0)
+        );
+    }
+
+    #[test]
+    fn try_catch_crosses_call_frames_and_keeps_limits_fatal() {
+        // A throw in a callee unwinds into the caller's `try`. `main` is
+        // declared first so it is the function `run_main_source` invokes;
+        // `f` is hoisted, so calling it before its declaration is fine.
+        assert_eq!(
+            run_main_source(
+                "function main() { try { f(); } catch (e) { return e; } return 0; } \
+                 function f() { throw 7; }"
+            ),
+            Value::Number(7.0)
+        );
+        // An uncaught throw propagates out as an error, carrying its value.
+        assert!(matches!(
+            evaluate("function main() { throw 3; } main();"),
+            Err(JsError::Thrown(Value::Number(n))) if n == 3.0
+        ));
+        // Resource limits stay FATAL — a runaway loop inside `try` is never
+        // swallowed by `catch`, so a hostile page cannot loop past the budget.
+        assert!(matches!(
+            evaluate(
+                "function main() { try { while (true) {} } catch { return 1; } return 0; } main();"
+            ),
+            Err(JsError::StepLimitExceeded { .. })
+        ));
+        // `finally` is refused at parse time (0 real uses).
+        assert!(matches!(
+            compile("function main() { try {} catch {} finally {} } main();"),
+            Err(JsError::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn a_session_persists_globals_and_the_heap_across_calls() {
+        // A global counter mutated by a handler: the session runs the module
+        // once to install `counter`, then each `bump()` sees and updates the
+        // same binding — the persistence a `Vm::call`, which starts a fresh
+        // runtime every time, cannot provide (it would not even have run the
+        // top level that defines `counter`).
+        let program =
+            compile("let counter = 0; function bump() { counter = counter + 1; return counter; }")
+                .expect("compiles");
+        let vm = Vm::default();
+        let mut session = vm.session();
+        session
+            .run(&program, &mut NoHost::default())
+            .expect("top level runs");
+        for expected in [1.0, 2.0, 3.0] {
+            assert_eq!(
+                session
+                    .call(&program, "bump", Vec::new(), &mut NoHost::default())
+                    .expect("bump runs"),
+                Value::Number(expected)
+            );
+        }
+
+        // The heap persists too, not just a number global: an object created at
+        // the top level is still the same object a later call mutates — which is
+        // the whole point of one heap outliving a single call.
+        let object_program = compile(
+            "let state = { n: 0 }; function tick() { state.n = state.n + 1; return state.n; }",
+        )
+        .expect("compiles");
+        let mut object_session = vm.session();
+        object_session
+            .run(&object_program, &mut NoHost::default())
+            .expect("top level runs");
+        assert_eq!(
+            object_session
+                .call(&object_program, "tick", Vec::new(), &mut NoHost::default())
+                .expect("tick runs"),
+            Value::Number(1.0)
+        );
+        assert_eq!(
+            object_session
+                .call(&object_program, "tick", Vec::new(), &mut NoHost::default())
+                .expect("tick runs"),
+            Value::Number(2.0)
+        );
+    }
+
+    #[test]
+    fn set_timeout_fires_in_delay_order_on_the_host_clock_and_clear_timeout_cancels() {
+        // Three timers are scheduled and one is cancelled; each appends to a
+        // persistent global when it fires, so the resulting string proves both
+        // the firing order and that a cleared timer never runs. The callbacks
+        // read and write a top-level global, which also exercises timers seeing
+        // the session's persistent state.
+        let program = compile(
+            "let order = \"\"; \
+             function schedule() { \
+                setTimeout(function() { order = order + \"a\"; }, 100); \
+                let cancelled = setTimeout(function() { order = order + \"b\"; }, 50); \
+                setTimeout(function() { order = order + \"c\"; }, 200); \
+                clearTimeout(cancelled); \
+             } \
+             function current() { return order; }",
+        )
+        .expect("compiles");
+        let vm = Vm::default();
+        let mut session = vm.session();
+        session.run(&program, &mut NoHost::default()).expect("runs");
+        session
+            .call(&program, "schedule", Vec::new(), &mut NoHost::default())
+            .expect("schedules");
+        // Nothing fires until the host advances the clock.
+        assert_eq!(
+            session
+                .call(&program, "current", Vec::new(), &mut NoHost::default())
+                .expect("current"),
+            Value::String(String::new())
+        );
+        // Advance 150ms: the 50ms timer was cancelled, the 100ms one is due, the
+        // 200ms one is not.
+        session
+            .run_due_timers(&program, 150.0, &mut NoHost::default())
+            .expect("timers");
+        assert_eq!(
+            session
+                .call(&program, "current", Vec::new(), &mut NoHost::default())
+                .expect("current"),
+            Value::String("a".to_string())
+        );
+        // Advance another 100ms: the 200ms timer is now due.
+        session
+            .run_due_timers(&program, 100.0, &mut NoHost::default())
+            .expect("timers");
+        assert_eq!(
+            session
+                .call(&program, "current", Vec::new(), &mut NoHost::default())
+                .expect("current"),
+            Value::String("ac".to_string())
         );
     }
 
