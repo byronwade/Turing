@@ -1,0 +1,452 @@
+{
+  "schema_version": 1,
+  "updated": "2026-07-22T00:00:00Z",
+  "developer": {
+    "test_catalog": [
+      {
+        "id": "shell-contracts",
+        "category": "security",
+        "label": "Shell command and platform contracts",
+        "command": "npm run test:contracts --prefix apps/nova-shell",
+        "target": "platform detection, window frame state, stable shell API, typed engine commands, bounded payloads, keyboard capture, and observability snapshots pass",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "native-host-contracts",
+        "category": "security",
+        "label": "Native desktop host command contracts",
+        "command": "cargo test -p turing-nova --locked",
+        "target": "Rust desktop host accepts current shell command types, including batch tabs, batch loads, data reloads, tests, and window controls without trusting raw payloads",
+        "timeout_ms": 120000
+      },
+      {
+        "id": "api-observability",
+        "category": "security",
+        "label": "Shell API and observability privacy",
+        "command": "npm run test:api-observability --prefix apps/nova-shell",
+        "target": "library, test, and observability API families dispatch through the typed bridge while 1,000-command summaries stay fast, bounded, and payload-redacted",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "agent-security-model",
+        "category": "security",
+        "label": "Agent permissions and approval model",
+        "command": "npm run test:agent-security-model --prefix apps/nova-shell",
+        "target": "capability defaults, sparse overrides, approval decisions, host command payloads, and 10,000-item approval queues stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "agent-automation-model",
+        "category": "security",
+        "label": "Agent schedules, watches, and connections model",
+        "command": "npm run test:agent-automation-model --prefix apps/nova-shell",
+        "target": "schedule creation/toggles/runs, watch removal, connection toggles, host command payloads, and 10,000-item automation lists stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "agent-mode-model",
+        "category": "security",
+        "label": "Agent Mode task planning and confirmation model",
+        "command": "npm run test:agent-mode-model --prefix apps/nova-shell",
+        "target": "task dry-runs, scoped origins, typed powers, consequential confirmations, metadata-only commands, and 25,000-tab visibility stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "adblock-model",
+        "category": "security",
+        "label": "Ad blocker and Shield filter model",
+        "command": "npm run test:adblock-model --prefix apps/nova-shell",
+        "target": "global adblock switch, per-site Shield levels, URL classification, top-level blocked loads, cosmetic selectors, and 25,000-request filter lists stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "download-model",
+        "category": "security",
+        "label": "Download lifecycle and safety model",
+        "command": "npm run test:download-model --prefix apps/nova-shell",
+        "target": "download requests normalize safely, dangerous executable types are blocked before disk writes, host commands stay metadata-only, and 5,000-item lifecycle updates stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "extensions-model",
+        "category": "security",
+        "label": "Extension permissions and lifecycle model",
+        "command": "npm run test:extensions-model --prefix apps/nova-shell",
+        "target": "extension filtering, enable/disable, install/remove commands, built-in removal protection, and 10,000-item extension catalogs stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "devtools-model",
+        "category": "security",
+        "label": "DevTools observability and diagnostics model",
+        "command": "npm run test:devtools-model --prefix apps/nova-shell",
+        "target": "console evaluation, network summaries, safe diagnostic bundles, command payloads, and 10,000-item log/network sets stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "resources-model",
+        "category": "performance",
+        "label": "Resource truth and freeze policy model",
+        "command": "npm run test:resources-model --prefix apps/nova-shell",
+        "target": "resource attribution, protected freeze behavior, owner selection commands, and 25,000-owner resource lists stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "browser-session-model",
+        "category": "performance",
+        "label": "Browser loading and real tab stress model",
+        "command": "npm run test:browser-session-model --prefix apps/nova-shell",
+        "target": "URL normalization, live frame/embed eligibility, bounded attached browser surfaces, browser.load host commands, and 240 real network tab stress plans stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "brand-assets",
+        "category": "ui",
+        "label": "Nova Browser brand assets",
+        "command": "npm run test:brand-assets --prefix apps/nova-shell",
+        "target": "Nova Browser product naming, favicon, Windows MSIX icons, taskbar icon assets, macOS ICNS, and package metadata all come from one brand source",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "native-branding",
+        "category": "ui",
+        "label": "Native Nova window branding",
+        "command": "npm run test:native-branding --prefix apps/nova-shell",
+        "target": "Windows executable resources, taskbar/window icons, attached browser surface icons, and desktop build ordering use the generated Nova Browser brand asset",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "model-core",
+        "category": "ui",
+        "label": "Tab and history model core",
+        "command": "npm run test:models --prefix apps/nova-shell",
+        "target": "pure tab lifecycle, navigation resolution, history, pin/group/organize/tidy actions, visible-tab budgeting, cross-space tab search, and task-manager resource/sleeping-tab logic pass under tight local timing",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "command-surface",
+        "category": "ui",
+        "label": "Command palette, sidebar, and pane models",
+        "command": "npm run test:command-surface --prefix apps/nova-shell",
+        "target": "command answers, developer filtering, palette ranking, browser action commands, sidebar grouping, drag/drop, split panes, and saved layouts pass under tight local timing",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "shell-view-model",
+        "category": "ui",
+        "label": "Shell view and command destination model",
+        "command": "npm run test:shell-view-model --prefix apps/nova-shell",
+        "target": "settings, agents, and shell view destinations parse through a bounded model instead of inline JSX routing",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "shell-navigation-flow",
+        "category": "ui",
+        "label": "Shell navigation, tabbing, and reload flow",
+        "command": "npm run test:shell-navigation-flow --prefix apps/nova-shell",
+        "target": "rendered Servo shell public API navigates real URLs, records tab history, goes back and forward, reloads, opens a real URL tab, creates a blank tab, emits typed host/browser commands, and keeps shell-side load dispatch under 10ms",
+        "timeout_ms": 120000
+      },
+      {
+        "id": "profile-session-flow",
+        "category": "ui",
+        "label": "Rendered profile session restore flow",
+        "command": "npm run test:profile-session-flow --prefix apps/nova-shell",
+        "target": "rendered Servo shell saves real navigated tabs to local profile storage, reloads the same window, restores the active tab, and leaves no extra browser processes behind",
+        "timeout_ms": 120000
+      },
+      {
+        "id": "developer-panel",
+        "category": "ui",
+        "label": "Developer test catalog panel model",
+        "command": "npm run test:developer-panel --prefix apps/nova-shell",
+        "target": "developer-only test catalog grouping, latest result merge, status labels, and 5,000-item panel selectors pass under tight local timing",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "desktop-build-model",
+        "category": "performance",
+        "label": "Windows and macOS desktop build plan",
+        "command": "npm run test:desktop-build-model --prefix apps/nova-shell",
+        "target": "Windows local host artifacts, macOS remote-runner build commands, native host contract checks, packaged manifests, and optional Servo screenshot capture are explicit and bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "desktop-release-package",
+        "category": "performance",
+        "label": "Windows packaged desktop release gate",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { .\\tools\\build-desktop.ps1 -Platform windows -Release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm run verify:desktop-package --prefix apps/nova-shell -- --platform=windows --profile=release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }\"",
+        "target": "Windows release package rebuilds from the current shell, includes the optimized host binary plus shell assets, carries current source/test provenance, and launches from bundled shell assets with --no-build",
+        "timeout_ms": 300000
+      },
+      {
+        "id": "desktop-update-manifest",
+        "category": "security",
+        "label": "Desktop update manifest integrity gate",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { npm run test:desktop-update-model --prefix apps/nova-shell; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm run write:desktop-update-manifest --prefix apps/nova-shell -- --platform=windows --profile=release --channel=stable --version=0.1.0; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }\"",
+        "target": "stable desktop update manifests validate release package hashes, source provenance, platform/profile/channel matching, downgrade blocking, and tamper rejection before updater work ships",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "desktop-release-runtime-smoke",
+        "category": "ui",
+        "label": "Packaged release real-page smoke",
+        "command": "npm run prove:desktop-release-runtime --prefix apps/nova-shell",
+        "target": "Windows release executable launches the packaged shell assets, attaches a real website surface, proves styled first paint, navigates back/forward/reload through the shell, captures nonblank page pixels, and leaves no browser processes behind",
+        "timeout_ms": 180000
+      },
+      {
+        "id": "desktop-windows-msix",
+        "category": "security",
+        "label": "Windows MSIX installer package",
+        "command": "npm run write:windows-msix --prefix apps/nova-shell",
+        "target": "Windows release package is staged into a real MSIX installer artifact with manifest, app assets, bundled shell, size, and sha256 evidence before signing",
+        "timeout_ms": 60000
+      },
+      {
+        "id": "windows-signing-model",
+        "category": "security",
+        "label": "Windows signing evidence model",
+        "command": "npm run test:windows-signing-model --prefix apps/nova-shell",
+        "target": "Windows signing command construction, secret handling, https timestamp requirements, installer-hash evidence matching, and large signing evidence validation stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "macos-signing-model",
+        "category": "security",
+        "label": "macOS signing and notarization model",
+        "command": "npm run test:macos-signing-model --prefix apps/nova-shell",
+        "target": "macOS Developer ID signing, hardened runtime, notarization credentials, stale DMG evidence rejection, and large signing evidence validation stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "windows-signing-preflight",
+        "category": "security",
+        "label": "Windows signing configuration preflight",
+        "command": "npm run sign:windows-msix:preflight --prefix apps/nova-shell",
+        "target": "Windows MSIX signing configuration reports available signtool, timestamp URL, certificate mode, and missing credential issues without exposing or requiring private certificate material",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "macos-signing-preflight",
+        "category": "security",
+        "label": "macOS signing configuration preflight",
+        "command": "npm run sign:macos-app:preflight --prefix apps/nova-shell",
+        "target": "macOS signing configuration reports app bundle, DMG target, Developer ID, team id, notary mode, and platform availability without exposing private notary credentials",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "desktop-production-model",
+        "category": "security",
+        "label": "Desktop production release readiness",
+        "command": "npm run test:desktop-production-model --prefix apps/nova-shell",
+        "target": "Windows and macOS production releases require release-profile packages, stable update manifests, installer artifacts, platform signing/notarization evidence, styled early-paint proof, real-page smoke proof, startup budgets, and zero excess browser processes",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "production-release-gate-model",
+        "category": "security",
+        "label": "Unified production release gate model",
+        "command": "npm run test:production-release-gate-model --prefix apps/nova-shell",
+        "target": "Windows and macOS production snapshots, signing credentials, current test catalog, macOS runner availability, and specific owner action summaries validate without exposing secret values",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "production-release-gate",
+        "category": "security",
+        "label": "Unified production release gate snapshot",
+        "command": "npm run write:production-release-gate --prefix apps/nova-shell",
+        "target": "current release artifacts produce one production gate report with platform readiness, credential readiness, catalog freshness, macOS workflow status, and owner-required actions",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "desktop-production-snapshot",
+        "category": "security",
+        "label": "Desktop production artifact snapshot",
+        "command": "npm run write:desktop-production-readiness --prefix apps/nova-shell -- --platform=windows --profile=release",
+        "target": "current Windows release artifacts produce a production-readiness JSON snapshot from the actual package, stable update manifest, signature state, installer detection, styled early-paint proof, and release runtime-smoke evidence, with missing production blockers made explicit",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "macos-production-snapshot",
+        "category": "security",
+        "label": "macOS production artifact snapshot",
+        "command": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& { .\\tools\\build-desktop.ps1 -Platform macos -Release; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; npm run write:desktop-production-readiness --prefix apps/nova-shell -- --platform=macos --profile=release --update-manifest=dist-desktop/macos-update-manifest.json; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }\"",
+        "target": "current macOS release state produces a production-readiness JSON snapshot from the remote-runner manifest or real macOS artifacts, making missing app bundle, DMG, signing, notarization, styled early-paint, runtime-smoke, and update evidence explicit",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "find-model",
+        "category": "ui",
+        "label": "Find-in-page model",
+        "command": "npm run test:find-model --prefix apps/nova-shell",
+        "target": "literal search, match status, wraparound selection, and large-page result caps stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "capture-model",
+        "category": "ui",
+        "label": "Capture and screenshot model",
+        "command": "npm run test:capture-model --prefix apps/nova-shell",
+        "target": "capture modes, preview dimensions, bounded host payloads, and 100,000-request automation batches stay fast",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "focus-model",
+        "category": "ui",
+        "label": "Focus session model",
+        "command": "npm run test:focus-model --prefix apps/nova-shell",
+        "target": "duration normalization, timer ticks, blocked-site checks, host commands, and 10,000-site focus blocklists stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "link-hints-model",
+        "category": "ui",
+        "label": "Link hints model",
+        "command": "npm run test:link-hints-model --prefix apps/nova-shell",
+        "target": "keyboard hint labels, visibility filtering, typed prefix matching, and dense-page caps stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "site-controls-model",
+        "category": "security",
+        "label": "Site controls, permissions, zoom, and Shield model",
+        "command": "npm run test:site-controls-model --prefix apps/nova-shell",
+        "target": "per-site domain normalization, permission aliases, zoom clamps, sparse storage, Shield levels, and 5,000-site state maps stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "vault-model",
+        "category": "security",
+        "label": "Password vault and generator model",
+        "command": "npm run test:vault-model --prefix apps/nova-shell",
+        "target": "password scoring, breach/reuse health, domain matching, crypto-backed generation, locked views, and 25,000-entry vault imports stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "settings-model",
+        "category": "ui",
+        "label": "Settings state and live data model",
+        "command": "npm run test:settings-model --prefix apps/nova-shell",
+        "target": "settings defaults, safe toggle payloads, nav filtering, live-data summaries, and 10,000-item settings search stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "profile-session-model",
+        "category": "security",
+        "label": "Profile session persistence model",
+        "command": "npm run test:profile-session-model --prefix apps/nova-shell",
+        "target": "restart session snapshots, private-tab exclusion, corrupted storage failure, quota limits, and 1,000-tab restore payloads stay bounded",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "virtual-list",
+        "category": "performance",
+        "label": "Virtual list window budgeting",
+        "command": "npm run test:virtual-list --prefix apps/nova-shell",
+        "target": "history/downloads/bookmarks list-window math stays constant-time and renders only viewport plus overscan for 100,000-row futures",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "library-surface",
+        "category": "ui",
+        "label": "Bookmarks, downloads, reading list, and export models",
+        "command": "npm run test:library-surface --prefix apps/nova-shell",
+        "target": "bookmarks, downloads, reading list, workspace export, 2,000-item filters, and 50,000-item virtual library views pass under tight local timing",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "runner-requests",
+        "category": "security",
+        "label": "Allowlisted developer test run requests",
+        "command": "npm run test:runner-requests --prefix apps/nova-shell",
+        "target": "engine test-run records, request-file payloads, id/category/all selection, and 10,000-item allowlist filtering stay bounded and reject arbitrary commands",
+        "timeout_ms": 30000
+      },
+      {
+        "id": "bundle-build",
+        "category": "performance",
+        "label": "Nova Browser bundle build",
+        "command": "node apps/nova-shell/build.mjs --check --force",
+        "target": "build succeeds and fingerprints every runtime and brand input"
+      },
+      {
+        "id": "startup-240-tabs",
+        "category": "performance",
+        "label": "Startup with 240 generated tabs",
+        "command": "npm run bench:startup --prefix apps/nova-shell",
+        "target": "p95 shellReadyMs <= 30ms"
+      },
+      {
+        "id": "shell-real-tabs-240",
+        "category": "performance",
+        "label": "Shell-owned 240 real URL tabs",
+        "command": "npm run stress:shell-real-tabs:240 --prefix apps/nova-shell",
+        "target": "the Nova shell creates 240 real website tab records through its UI action bridge, sends batch tab and browser load payloads covering every tab, and keeps visible/rendered tab surfaces bounded",
+        "timeout_ms": 120000
+      },
+      {
+        "id": "incremental-build",
+        "category": "performance",
+        "label": "Incremental shell build",
+        "command": "npm run bench:incremental-build --prefix apps/nova-shell",
+        "target": "hot app-entry p95 <= 50ms across 21 incremental rebuild samples; full design-source bundle timing is reported separately"
+      },
+      {
+        "id": "servo-functional",
+        "category": "ui",
+        "label": "Servo browser shell flow",
+        "command": "npm run verify:servo --prefix apps/nova-shell",
+        "target": "navigation, history, reload, tabs, find-in-page, sidebar, reader, split, developer test catalog gating, categorized results, and shell API runtime pass"
+      },
+      {
+        "id": "real-tabs",
+        "category": "performance",
+        "label": "Real website tab navigation",
+        "command": "npm run stress:real-tabs --prefix apps/nova-shell",
+        "target": "4 live website tabs navigate, back, forward, and refresh successfully",
+        "timeout_ms": 180000
+      },
+      {
+        "id": "real-tabs-240",
+        "category": "performance",
+        "label": "240 real website tab contexts",
+        "command": "npm run stress:real-tabs:240:fast --prefix apps/nova-shell",
+        "target": "240 browser tabs open actual website URLs with the fast reserved-domain profile, not inert generated shell tabs",
+        "timeout_ms": 300000
+      },
+      {
+        "id": "native-host-paint",
+        "category": "ui",
+        "label": "Native host real page paint proof",
+        "command": "npm run prove:native-paint --prefix apps/nova-shell",
+          "target": "Windows native host launches a real page surface, proves boot browser-surface attach stays under the 10ms local budget, captures an early styled chrome and content frame with no blank black flash, navigates back/forward/reload through the shell, captures the composed window, verifies styled chrome plus nonblank painted page pixels, and cleans up browser processes",
+        "timeout_ms": 180000
+      },
+      {
+        "id": "live-data",
+        "category": "ui",
+        "label": "Reloadable developer data",
+        "command": "npm run test:live-data --prefix apps/nova-shell",
+        "target": "editable shell-data.json and test-results.json reload through the public shell API without rebuilding"
+      },
+      {
+        "id": "design-source",
+        "category": "ui",
+        "label": "Canonical design source provenance",
+        "command": "python tools/validate_design_source.py",
+        "target": "source hash, byte count, line count, and tokens match"
+      },
+      {
+        "id": "workspace-security",
+        "category": "security",
+        "label": "Rust workspace lint and tests",
+        "command": "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings && cargo test --workspace --all-targets --locked",
+        "target": "no warnings, all tests pass"
+      }
+    ]
+  },
+  "editable_pages": {
+    "developer_note": "Edit apps/nova-shell/src/shell-data.json, run npm run dev:data --prefix apps/nova-shell, and launch with npm run launch:servo:live --prefix apps/nova-shell to update this catalog without rebundling."
+  }
+}

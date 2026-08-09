@@ -1,6 +1,6 @@
 [package]
 name = "turing-nova"
-description = "Native Turing desktop host for the interactive Nova shell prototype"
+description = "Native desktop host for Nova Browser"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 publish = false
+build = "build.rs"
 
 [lints]
 workspace = true

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "product_name": "Nova Browser",
+  "short_name": "Nova",
+  "description": "Nova Browser",
+  "app_id": "nova-browser",
+  "executable_name": "nova-browser",
+  "windows_identity": "Nova.Browser",
+  "publisher_display_name": "Nova",
+  "publisher_subject": "CN=Nova Browser",
+  "bundle_identifier": "com.nova.browser",
+  "colors": {
+    "ink": "#05112d",
+    "ink_2": "#071b45",
+    "blue": "#1177ff",
+    "cyan": "#26d7ff",
+    "ice": "#f8fbff"
+  }
+}
