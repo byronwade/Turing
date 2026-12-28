@@ -2307,15 +2307,26 @@ mod tests {
             EngineCommandKind::UiControlInput,
             EngineCommandKind::UiControlChange,
         ] {
-            assert_eq!(kind.channel(), super::EngineCommandChannel::Observation, "{kind:?}");
-            assert!(!super::is_test_run_command(kind), "{kind:?} must not run tests");
+            assert_eq!(
+                kind.channel(),
+                super::EngineCommandChannel::Observation,
+                "{kind:?}"
+            );
+            assert!(
+                !super::is_test_run_command(kind),
+                "{kind:?} must not run tests"
+            );
         }
         for kind in [
             EngineCommandKind::BrowserSurfaceAttach,
             EngineCommandKind::WindowClose,
             EngineCommandKind::TestsRun,
         ] {
-            assert_eq!(kind.channel(), super::EngineCommandChannel::Control, "{kind:?}");
+            assert_eq!(
+                kind.channel(),
+                super::EngineCommandChannel::Control,
+                "{kind:?}"
+            );
         }
     }
 
@@ -2333,12 +2344,14 @@ mod tests {
 
         // A request that only guessed the port must be refused: the bridge
         // spawns processes and reparents windows.
-        assert!(super::http_bridge_record_from_request(
-            "POST /engine-command HTTP/1.1\r\nContent-Length: 120\r\n\r\n",
-            record.as_bytes(),
-            token,
-        )
-        .is_none());
+        assert!(
+            super::http_bridge_record_from_request(
+                "POST /engine-command HTTP/1.1\r\nContent-Length: 120\r\n\r\n",
+                record.as_bytes(),
+                token,
+            )
+            .is_none()
+        );
         assert!(super::http_bridge_record_from_request(
             "POST /engine-command HTTP/1.1\r\nContent-Length: 120\r\nX-Turing-Engine-Token: wrong\r\n\r\n",
             record.as_bytes(),

@@ -36,8 +36,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: implementation-plan-validation-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: implementation-plan-validation-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:

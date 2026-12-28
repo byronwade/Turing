@@ -37,6 +37,8 @@ See the [documentation policy](documentation-policy.md).
 
 ## Local checks
 
+Run the workspace formatter from the repository root. The toolchain in `rust-toolchain.toml` supplies the same rustfmt version that repository validation uses. Run `cargo fmt --all` locally, then inspect the diff before committing.
+
 ```bash
 python3 -B tools/validate_blueprint.py
 python3 -B tools/validate_adr_0009_evidence.py

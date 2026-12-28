@@ -3984,7 +3984,9 @@ pub enum Op {
     /// timer callback and push its numeric handle. `repeating` is `false` for
     /// `setTimeout` (fires once) and `true` for `setInterval` (re-arms to the
     /// same delay each time it fires).
-    QueueTimer { repeating: bool },
+    QueueTimer {
+        repeating: bool,
+    },
     /// Pop a timer handle and cancel the matching pending timer if it is still
     /// pending; push `undefined`. An unknown handle is a no-op, as
     /// `clearTimeout`/`clearInterval` are in real JS (and either clears either,
@@ -6480,7 +6482,11 @@ impl Vm {
                         let delay = to_number(&pop(&mut stack));
                         let callback = pop(&mut stack);
                         if !matches!(callback, Value::Function(_) | Value::Closure(_)) {
-                            let api = if *repeating { "setInterval" } else { "setTimeout" };
+                            let api = if *repeating {
+                                "setInterval"
+                            } else {
+                                "setTimeout"
+                            };
                             return Err(JsError::TypeError {
                                 message: format!("{api} expects a function, got {callback}"),
                             });
