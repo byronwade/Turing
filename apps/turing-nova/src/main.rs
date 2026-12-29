@@ -39,6 +39,7 @@ const MAX_SURFACE_DIMENSION: u32 = 10_000;
 // native paint proof captures a styled content area, not a blank one; a real
 // first-paint signal from the content process would let this be event-driven
 // instead of time-based, but that plumbing does not exist yet.
+#[cfg(windows)]
 const SURFACE_FIRST_SHOW_DELAY_MS: u64 = 2500;
 const FALLBACK_SURFACE_RECT: BrowserSurfaceRect = BrowserSurfaceRect {
     x: 0,
